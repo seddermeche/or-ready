@@ -1,0 +1,41 @@
+# OR Ready
+
+Surgeon preference cards for OR nurses and surgical techs.
+
+Open it on your phone: **https://seddermeche.github.io/or-ready/**
+
+## Put it on your home screen
+
+- **iPhone:** open the link in Safari, tap Share (it may be under •••), then **Add to Home Screen**.
+- **Android:** open the link in Chrome and tap **Install**, or use the menu and choose **Add to Home screen**.
+
+It gets its own icon, opens full screen, and works without signal.
+
+## What's in a card
+
+- **Surgeon:** name, specialty, hospital, dominant hand, side of the table, pace, how they communicate, glove size and brand, gown, room temperature, lighting, music, work style, time-out habits.
+- **Private to you:** temper face and personal tips. These never leave your phone.
+- **Procedure cards:** approach (open, laparoscopic, robotic…), robot or navigation, positioning, skin prep, dressings, trays, must-have instruments, items to hold, implants and vendor (company, system, sizes, rep, loaners, cement), equipment and settings (power, C-arm, tourniquet, Bovie, machines), sutures, medications, specimen handling, a count note, setup photos and notes.
+- **Standard cards:** common procedures come pre-filled as a starting point. Change only what the surgeon does differently, and always check against your hospital's own card.
+
+## Where the cards are saved
+
+Cards and photos are saved on the phone only, in the browser's storage. Nothing is sent to a server. Use **Settings → Back up now** to save a backup file, and **Restore** to bring cards to a new phone.
+
+Never put patient information in OR Ready.
+
+## How the code is organized
+
+| File | What it does |
+| --- | --- |
+| `index.html` | The page the phone opens |
+| `styles.css` | Colors, fonts and layout (light and dark) |
+| `app.js` | Screens, forms, search, backup |
+| `db.js` | Saving to the phone (IndexedDB) |
+| `catalog.js` | Built-in lists: vendors, trays, instruments, standard cards |
+| `sw.js` | Offline support. Bump `VERSION` after every change |
+| `manifest.webmanifest` | App name and icons for the home screen |
+
+There is no build step. Edit a file, push to GitHub, and the site updates in a minute or two.
+
+Fonts: Archivo and Atkinson Hyperlegible, under the SIL Open Font License (see `fonts/`).

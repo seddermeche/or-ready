@@ -1,0 +1,1596 @@
+// OR Ready: surgeon preference cards for OR nurses and surgical techs.
+// Plain JavaScript, no build step. Cards are saved on the phone (see db.js);
+// the built-in lists and standard cards live in catalog.js.
+
+import * as store from './db.js';
+import * as C from './catalog.js';
+
+const APP_VERSION = '1.0.0';
+
+/* ---------- Card vocabulary ---------- */
+const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
+const TEMPERS = [
+  { v: 'easygoing', e: '😊', l: 'Easygoing' },
+  { v: 'calm', e: '😌', l: 'Calm' },
+  { v: 'business', e: '😐', l: 'All business' },
+  { v: 'tense', e: '😬', l: 'Tense' },
+  { v: 'fuse', e: '😤', l: 'Short fuse' },
+];
+const OPTS = {
+  hand: [['right', 'Right'], ['left', 'Left']],
+  side: [['left', 'Left'], ['right', 'Right']],
+  pace: [['slow', 'Slow & careful'], ['steady', 'Steady'], ['fast', 'Fast']],
+  comms: [['signals', 'Hand signals'], ['verbal', 'Verbal'], ['both', 'Both']],
+  quizzes: [['often', 'Often'], ['sometimes', 'Sometimes'], ['rarely', 'Rarely']],
+  learners: [['likes', 'Likes them'], ['either', 'Either way'], ['prefers-not', 'Prefers not']],
+  anticipate: [['yes', 'Yes'], ['no', 'No']],
+  timeout: [['always', 'Always'], ['rushes', 'Sometimes rushes'], ['skips', 'Skips it']],
+  approach: C.APPROACHES,
+  cArm: C.CARM,
+  cArmSide: C.CARM_SIDE,
+  tourniquet: C.TOURNIQUET,
+  repInRoom: C.REP_IN_ROOM,
+  handling: C.SPECIMEN_HANDLING,
+};
+const TIMEOUT_TONE = { always: 'ok', rushes: 'warn', skips: 'stop' };
+const HUES = [162, 204, 28, 338, 262, 92, 188, 12];
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const LINE_FIELDS = ['trays', 'instruments', 'hold', 'sutures', 'meds', 'machines', 'loaners'];
+
+/* ---------- State ---------- */
+const state = {
+  ready: false,
+  storage: 'loading',   // 'device' (saved on this phone) or 'memory' (this browser can't save)
+  surgeons: new Map(),
+  procedures: new Map(),
+  recents: [],          // procedure ids, newest first
+  installDismissed: false,
+  lastBackup: null,
+  updateReady: null,    // a waiting service worker
+  q: '',
+  hospital: '',
+  pulled: {},           // procedure id -> Set of checked pull-list items (this visit only)
+  view: { name: 'home' },
+};
+const memoryPhotos = new Map();
+const photoURLs = new Map();
+let sheetCtl = null;
+let installPrompt = null;
+
+/* ---------- Small helpers ---------- */
+const $ = sel => document.querySelector(sel);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+function put(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false)); }
+
+const ICONS = {
+  search: '<path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm9 16-4.2-4.2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  chev: '<path d="M9 5l7 7-7 7"/>',
+  down: '<path d="M5 9l7 7 7-7"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  alert: '<path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17.2v.1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  card: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.5Z"/>',
+  phone: '<path d="M6.5 3.5h3l1.5 4-2 1.2a11 11 0 0 0 6.3 6.3l1.2-2 4 1.5v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2Z"/>',
+  hospital: '<path d="M4 21V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v16M9 21v-4h6v4M12 7v5M9.5 9.5h5"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
+  layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/>',
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'ic ic-' + name);
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '2');
+  s.setAttribute('stroke-linecap', 'round');
+  s.setAttribute('stroke-linejoin', 'round');
+  s.innerHTML = ICONS[name];
+  return s;
+}
+
+function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
+function matches(hay, q) {
+  const n = norm(hay);
+  return norm(q).split(/\s+/).filter(Boolean).every(t => n.includes(t));
+}
+function gloveText(v) { return v ? String(v).replace(/\.5$/, '½') : ''; }
+function lab(group, v) { const o = (OPTS[group] || []).find(x => x[0] === v); return o ? o[1] : ''; }
+function temperOf(v) { return TEMPERS.find(t => t.v === v) || null; }
+function nameParts(name) { return String(name || '').trim().replace(/^dr\.?\s+/i, '').split(/\s+/).filter(Boolean); }
+function initials(name) {
+  const p = nameParts(name);
+  if (!p.length) return '?';
+  return ((p[0][0] || '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+}
+function shortName(name) {
+  const p = nameParts(name);
+  if (!p.length) return 'Back';
+  const last = p[p.length - 1];
+  return /^\s*dr\.?\s/i.test(String(name)) ? 'Dr. ' + last : last;
+}
+function hue(name) {
+  let x = 7;
+  for (const c of String(name || '')) x = (x * 31 + c.codePointAt(0)) >>> 0;
+  return HUES[x % HUES.length];
+}
+function lines(text) { return String(text || '').split(/\n+/).map(s => s.replace(/^[\s•\-–*]+/, '').trim()).filter(Boolean); }
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+function newId() {
+  try { return crypto.randomUUID().replace(/-/g, ''); }
+  catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+}
+function lastName(name) { const p = nameParts(name); return p[p.length - 1] || ''; }
+function sortKey(name) { return norm(lastName(name) + ' ' + nameParts(name).join(' ')); }
+function surgeonsSorted() {
+  return [...state.surgeons]
+    .filter(([, s]) => !state.hospital || norm(s.hospital) === norm(state.hospital))
+    .sort((a, b) => sortKey(a[1].name).localeCompare(sortKey(b[1].name)));
+}
+function procsFor(sid) { return [...state.procedures].filter(([, p]) => p.surgeonId === sid).sort((a, b) => norm(a[1].name).localeCompare(norm(b[1].name))); }
+function liveProcs() {
+  return [...state.procedures].filter(([, p]) => {
+    const s = state.surgeons.get(p.surgeonId);
+    return s && (!state.hospital || norm(s.hospital) === norm(state.hospital));
+  });
+}
+function hospitals() {
+  const seen = new Map();
+  for (const s of state.surgeons.values()) {
+    const v = String(s.hospital || '').trim();
+    if (v && !seen.has(norm(v))) seen.set(norm(v), v);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+function itemCount(p) { return LINE_FIELDS.filter(f => f !== 'loaners').reduce((n, f) => n + lines(p[f]).length, 0); }
+function canEdit() { return state.ready; }
+function isStandalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+function isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+function nowIso() { return new Date().toISOString(); }
+function shortDate(iso) {
+  try { return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
+  catch (e) { return ''; }
+}
+
+/* ---------- Data: load, save, delete ---------- */
+async function boot() {
+  try {
+    await store.openDB();
+    const [surgeons, procedures, recents, dismissed, lastBackup] = await Promise.all([
+      store.getAll('surgeons'), store.getAll('procedures'),
+      store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
+    ]);
+    state.surgeons = new Map(surgeons.map(s => [s.id, s]));
+    state.procedures = new Map(procedures.map(p => [p.id, p]));
+    state.recents = Array.isArray(recents) ? recents : [];
+    state.installDismissed = !!dismissed;
+    state.lastBackup = lastBackup;
+    state.storage = 'device';
+  } catch (e) {
+    state.storage = 'memory';
+  }
+  state.ready = true;
+  refresh();
+}
+
+let askedPersist = false;
+function requestPersist() {
+  if (askedPersist) return;
+  askedPersist = true;
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* optional */ }
+}
+async function saveDoc(kind, id, body) {
+  const doc = Object.assign({}, body, { id });
+  const prev = state[kind].get(id);
+  state[kind].set(id, doc);
+  refresh();
+  if (state.storage !== 'device') return;
+  try { await store.put(kind, doc); requestPersist(); }
+  catch (e) {
+    if (prev) state[kind].set(id, prev); else state[kind].delete(id);
+    refresh();
+    throw e;
+  }
+}
+async function removeDoc(kind, id) {
+  const prev = state[kind].get(id);
+  state[kind].delete(id);
+  refresh();
+  if (state.storage !== 'device') return;
+  try { await store.remove(kind, id); }
+  catch (e) { if (prev) state[kind].set(id, prev); refresh(); throw e; }
+}
+async function addPhoto(blob) {
+  const id = 'ph-' + newId();
+  if (state.storage === 'device') await store.savePhoto(id, blob);
+  else memoryPhotos.set(id, blob);
+  photoURLs.set(id, URL.createObjectURL(blob));
+  return id;
+}
+function dropPhoto(id) {
+  if (!id) return;
+  const url = photoURLs.get(id);
+  if (url) URL.revokeObjectURL(url);
+  photoURLs.delete(id);
+  if (state.storage === 'device') store.deletePhoto(id);
+  else memoryPhotos.delete(id);
+}
+async function photoURL(id) {
+  if (photoURLs.has(id)) return photoURLs.get(id);
+  let blob = null;
+  if (state.storage === 'device') { try { blob = await store.loadPhoto(id); } catch (e) { blob = null; } }
+  else blob = memoryPhotos.get(id) || null;
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  photoURLs.set(id, url);
+  return url;
+}
+function photoImg(id, alt) {
+  const img = h('img', { alt, decoding: 'async' });
+  const missing = () => { img.dataset.missing = '1'; };
+  photoURL(id).then(url => { if (url) img.src = url; else missing(); }).catch(missing);
+  img.addEventListener('error', missing);
+  return img;
+}
+function rememberRecent(pid) {
+  state.recents = [pid, ...state.recents.filter(x => x !== pid)].slice(0, 6);
+  if (state.storage === 'device') store.setMeta('recents', state.recents);
+}
+
+function saveError() { return 'Couldn’t save on this phone. Check that your phone has free space, then try again.'; }
+
+/* ---------- Navigation (each screen has its own address, so the back gesture works) ---------- */
+function urlFor(v) {
+  if (v.name === 'surgeon') return '#s/' + encodeURIComponent(v.id);
+  if (v.name === 'procedure') return '#p/' + encodeURIComponent(v.id);
+  return location.pathname + location.search;
+}
+function parseRoute() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const i = raw.indexOf('/');
+  const kind = i > 0 ? raw.slice(0, i) : raw;
+  const id = i > 0 ? decodeURIComponent(raw.slice(i + 1)) : '';
+  if (kind === 's' && id) return { name: 'surgeon', id };
+  if (kind === 'p' && id) return { name: 'procedure', id };
+  return { name: 'home' };
+}
+const scrollMemo = new Map();
+function memoScroll() { scrollMemo.set(location.hash || '#', window.scrollY); }
+function go(view) {
+  memoScroll();
+  const depth = ((history.state && history.state.depth) || 0) + 1;
+  history.pushState({ depth }, '', urlFor(view));
+  show(view, 0);
+}
+function back() {
+  const depth = (history.state && history.state.depth) || 0;
+  if (depth > 0) { history.back(); return; }
+  const prev = state.view;
+  const target = prev.name === 'procedure' && prev.sid && state.surgeons.has(prev.sid) ? { name: 'surgeon', id: prev.sid } : { name: 'home' };
+  history.replaceState({ depth: 0 }, '', urlFor(target));
+  show(target, 0);
+}
+function goHome() {
+  history.replaceState({ depth: 0 }, '', urlFor({ name: 'home' }));
+  show({ name: 'home' }, 0);
+}
+let lastURL = location.href;
+window.addEventListener('popstate', () => {
+  if (sheetCtl) {
+    if (sheetCtl.isDirty()) { history.pushState(history.state, '', lastURL); sheetCtl.tryClose(); return; }
+    sheetCtl.close(true);
+  }
+  closeLightbox();
+  show(parseRoute(), scrollMemo.get(location.hash || '#') || 0);
+});
+function show(view, scroll) {
+  if (view.name === 'procedure') {
+    const p = state.procedures.get(view.id);
+    if (p) view = Object.assign({}, view, { sid: p.surgeonId });
+  }
+  state.view = view;
+  lastURL = location.href;
+  mount();
+  requestAnimationFrame(() => window.scrollTo(0, scroll || 0));
+}
+function mount() {
+  closeLightbox();
+  put($('#main'), h('div', { class: 'main-in enter', id: 'main-in' }));
+  const v = state.view;
+  if (v.name === 'surgeon') { barSurgeon(); paintSurgeon(); }
+  else if (v.name === 'procedure') { barProcedure(); paintProcedure(); }
+  else { barHome(); paintHome(); }
+  updateFab();
+}
+function refresh() {
+  const v = state.view;
+  if (v.name === 'surgeon') {
+    if (state.ready && !state.surgeons.has(v.id)) { goHome(); return; }
+    barSurgeon(); paintSurgeon();
+  } else if (v.name === 'procedure') {
+    if (state.ready && !state.procedures.has(v.id)) { leaveMissing(); return; }
+    barProcedure(); paintProcedure();
+  } else {
+    paintHome();
+  }
+  updateFab();
+}
+function leaveMissing() {
+  const v = state.view;
+  if (v.sid && state.surgeons.has(v.sid)) {
+    history.replaceState(history.state, '', urlFor({ name: 'surgeon', id: v.sid }));
+    show({ name: 'surgeon', id: v.sid }, 0);
+    return;
+  }
+  goHome();
+}
+function updateFab() {
+  $('#fab').hidden = !(state.view.name === 'home' && state.ready && state.surgeons.size > 0);
+}
+function updateBarScrolled() {
+  const bar = $('#bar');
+  if (!bar) return;
+  bar.classList.toggle('is-scrolled', window.scrollY > 6);
+  bar.classList.toggle('show-title', window.scrollY > 72);
+}
+function backLabel() {
+  const v = state.view;
+  if (v.name === 'procedure' && v.sid) { const s = state.surgeons.get(v.sid); if (s) return shortName(s.name); }
+  return 'Cards';
+}
+
+/* ---------- Shared pieces ---------- */
+function avatar(s, size) {
+  const t = size === 'xs' ? null : temperOf(s && s.temper);
+  return h('span', { class: 'av av-' + size, style: '--h:' + hue(s && s.name), 'aria-hidden': 'true' },
+    initials(s && s.name),
+    t ? h('span', { class: 'av-mood' }, t.e) : null);
+}
+function chip(text, tone, emoji) {
+  return h('span', { class: 'chip' + (tone ? ' chip-' + tone : '') },
+    emoji ? h('span', { class: 'chip-e', 'aria-hidden': 'true' }, emoji) : null,
+    tone === 'ok' ? icon('check') : (tone === 'warn' || tone === 'stop') ? icon('alert') : null,
+    text);
+}
+function banner(tone, title, text, actions) {
+  return h('div', { class: 'banner' + (tone === 'info' ? '' : ' banner-' + tone), role: 'status' },
+    icon(tone === 'info' ? 'info' : tone === 'update' ? 'refresh' : 'alert'),
+    h('div', { class: 'banner-txt' }, h('b', null, title), text ? h('p', null, text) : null),
+    actions || null);
+}
+function banners() {
+  const out = [];
+  if (state.updateReady) {
+    out.push(banner('update', 'A new version of OR Ready is ready', null,
+      h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: applyUpdate }, 'Update')));
+  }
+  if (state.storage === 'memory') out.push(banner('warn', 'This browser can’t save cards', 'Open OR Ready in Safari or Chrome, not in a private window, so your cards are kept.'));
+  return out;
+}
+function part(title, ...kids) { return h('div', { class: 'part' }, h('h2', { class: 'sec-h' }, title), ...kids); }
+function dl(rows) { return h('dl', { class: 'dl' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])); }
+function addLine(text, fn) {
+  return canEdit() ? h('button', { class: 'add-line', type: 'button', onclick: fn }, icon('plus'), text) : h('p', { class: 'muted' }, 'Not filled in yet.');
+}
+function callout(tone, title, text) {
+  return h('div', { class: 'callout callout-' + tone, role: 'note' }, icon(tone === 'stop' ? 'alert' : tone === 'warn' ? 'alert' : 'info'),
+    h('p', null, title ? h('strong', null, title + ' ') : null, text));
+}
+function approachText(p) {
+  const a = lab('approach', p.approach);
+  if (a && p.robot) return a + ' · ' + p.robot;
+  return a || p.robot || '';
+}
+
+function surgeonRow(id, s) {
+  const n = procsFor(id).length;
+  return h('button', { class: 'row', type: 'button', onclick: () => go({ name: 'surgeon', id }) },
+    avatar(s, 'sm'),
+    h('span', { class: 'row-main' },
+      h('span', { class: 'row-title' }, h('span', { class: 't' }, s.name || 'Unnamed surgeon')),
+      h('span', { class: 'row-sub' }, s.sample ? h('span', { class: 'tag' }, 'Sample') : null, [s.specialty, s.hospital && !state.hospital ? s.hospital : null, n ? plural(n, 'card') : 'No cards yet'].filter(Boolean).join(' · '))),
+    s.gloveSize ? h('span', { class: 'glove-mini', title: 'Glove size' }, h('b', null, gloveText(s.gloveSize)), h('small', null, 'Gloves')) : null,
+    icon('chev'));
+}
+function procRow(id, p, withSurgeon) {
+  const s = state.surgeons.get(p.surgeonId) || {};
+  const n = itemCount(p);
+  const photos = (p.photos || []).length;
+  const sub = withSurgeon
+    ? [s.name, approachText(p) || s.specialty].filter(Boolean).join(' · ')
+    : [approachText(p), n ? plural(n, 'item') : null, photos ? plural(photos, 'photo') : null].filter(Boolean).join(' · ') || 'Tap to fill in';
+  return h('button', { class: 'row', type: 'button', onclick: () => go({ name: 'procedure', id }) },
+    h('span', { class: 'proc-ic', 'aria-hidden': 'true' }, icon('card')),
+    h('span', { class: 'row-main' },
+      h('span', { class: 'row-title' }, h('span', { class: 't' }, p.name || 'Untitled procedure')),
+      h('span', { class: 'row-sub' }, p.sample ? h('span', { class: 'tag' }, 'Sample') : null, sub)),
+    icon('chev'));
+}
+function skeletonList() {
+  return h('div', { class: 'list', 'aria-busy': 'true', 'aria-label': 'Loading your cards' }, [0, 1, 2].map(() =>
+    h('div', { class: 'row row-skel' }, h('span', { class: 'sk sk-av' }), h('span', { class: 'row-main' }, h('span', { class: 'sk sk-l1' }), h('span', { class: 'sk sk-l2' })))));
+}
+
+/* ---------- Home ---------- */
+function barHome() {
+  const bar = $('#bar');
+  bar.className = 'bar bar-home';
+  const input = h('input', { id: 'q', type: 'search', placeholder: 'Search surgeon or procedure', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'Search surgeon or procedure' });
+  input.value = state.q;
+  input.addEventListener('input', () => { state.q = input.value; paintHome(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+  const clear = h('button', { class: 'icon-btn', id: 'q-clear', type: 'button', 'aria-label': 'Clear search', hidden: !state.q, onclick: () => { state.q = ''; input.value = ''; paintHome(); input.focus(); } }, icon('x'));
+  const box = h('div', { class: 'search' }, icon('search'), input, clear);
+  box.addEventListener('click', e => { if (e.target === box) input.focus(); });
+  put(bar, h('div', { class: 'bar-in' },
+    h('div', { class: 'brand-row' },
+      h('div', { class: 'brand', role: 'heading', 'aria-level': '1' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Ready')),
+      h('div', { class: 'brand-side' },
+        h('span', { class: 'count', id: 'count' }),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings and backup', onclick: openSettings }, icon('gear')))),
+    box));
+  updateBarScrolled();
+}
+function paintHome() {
+  const inner = $('#main-in');
+  if (!inner) return;
+  const count = $('#count');
+  if (count) {
+    const ns = state.surgeons.size, np = [...state.procedures.values()].filter(p => state.surgeons.has(p.surgeonId)).length;
+    count.textContent = state.ready ? plural(ns, 'surgeon') + ' · ' + plural(np, 'card') : '';
+  }
+  const clear = $('#q-clear');
+  if (clear) clear.hidden = !state.q;
+
+  const q = state.q.trim();
+  const kids = banners();
+  kids.push(installBanner());
+  if (!state.ready) kids.push(skeletonList());
+  else if (!state.surgeons.size) kids.push(emptyHome());
+  else {
+    kids.push(hospitalFilter());
+    if (q) kids.push(...searchResults(q));
+    else kids.push(...homeLists());
+  }
+  if (state.ready && state.storage === 'device') {
+    kids.push(h('p', { class: 'foot' }, icon('lock'), 'Saved on this phone only. ',
+      h('button', { class: 'foot-link', type: 'button', onclick: openSettings }, state.lastBackup ? 'Last backup ' + shortDate(state.lastBackup) : 'Back up your cards')));
+  }
+  put(inner, kids);
+}
+function hospitalFilter() {
+  const list = hospitals();
+  if (list.length < 2) { state.hospital = ''; return null; }
+  if (state.hospital && !list.some(x => norm(x) === norm(state.hospital))) state.hospital = '';
+  const pick = v => { state.hospital = v; paintHome(); };
+  return h('div', { class: 'filters', role: 'group', 'aria-label': 'Filter by hospital' },
+    h('button', { type: 'button', class: 'filter' + (!state.hospital ? ' on' : ''), 'aria-pressed': !state.hospital ? 'true' : 'false', onclick: () => pick('') }, 'All hospitals'),
+    list.map(x => h('button', { type: 'button', class: 'filter' + (norm(x) === norm(state.hospital) ? ' on' : ''), 'aria-pressed': norm(x) === norm(state.hospital) ? 'true' : 'false', onclick: () => pick(x) }, icon('hospital'), x)));
+}
+function homeLists() {
+  const out = [];
+  const recent = state.recents.map(id => [id, state.procedures.get(id)])
+    .filter(([, p]) => p && state.surgeons.has(p.surgeonId))
+    .filter(([, p]) => !state.hospital || norm(state.surgeons.get(p.surgeonId).hospital) === norm(state.hospital))
+    .slice(0, 3);
+  if (recent.length) out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, 'Recent cards'), h('div', { class: 'list' }, recent.map(([id, p]) => procRow(id, p, true)))));
+  const all = surgeonsSorted();
+  const pinned = all.filter(([, s]) => s.pinned);
+  if (pinned.length) out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, h('span', { class: 'lab' }, icon('star'), 'Pinned')), h('div', { class: 'list' }, pinned.map(([id, s]) => surgeonRow(id, s)))));
+  if (!all.length) {
+    out.push(h('div', { class: 'empty' }, h('p', { class: 'empty-s' }, 'No surgeons at this hospital yet.')));
+    return out;
+  }
+  // Letter dividers once the list gets long.
+  const rows = [];
+  let letter = '';
+  for (const [id, s] of all) {
+    const L = (lastName(s.name)[0] || '#').toUpperCase();
+    if (all.length > 8 && L !== letter) { letter = L; rows.push(h('div', { class: 'letter', 'aria-hidden': 'true' }, L)); }
+    rows.push(surgeonRow(id, s));
+  }
+  out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, 'Surgeons · ' + all.length), h('div', { class: 'list' }, rows)));
+  return out;
+}
+function emptyHome() {
+  return h('div', { class: 'empty empty-home' },
+    h('div', { class: 'mock', 'aria-hidden': 'true' },
+      h('div', { class: 'mock-card' },
+        h('div', { class: 'mock-glove' }, h('b', null, '7½'), h('small', null, 'GLOVES')),
+        h('div', { class: 'mock-lines' }, h('i'), h('i'), h('i')))),
+    h('h2', { class: 'empty-t' }, 'Your preference cards live here'),
+    h('p', { class: 'empty-s' }, 'Add a surgeon, then a card for each procedure. Start from a standard card and change only what’s different.'),
+    h('div', { class: 'empty-actions' },
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openSurgeonSheet(null) }, icon('plus'), 'Add your first surgeon'),
+      h('button', { class: 'btn btn-quiet', type: 'button', onclick: addSamples }, 'See sample cards')));
+}
+function searchResults(q) {
+  const ss = surgeonsSorted().filter(([, s]) => matches([s.name, s.specialty, s.hospital].join(' '), q));
+  const ps = liveProcs()
+    .filter(([, p]) => matches([p.name, state.surgeons.get(p.surgeonId).name, p.vendor, p.system, p.robot].join(' '), q))
+    .sort((a, b) => norm(a[1].name).localeCompare(norm(b[1].name)));
+  if (!ss.length && !ps.length) {
+    return [h('div', { class: 'empty' },
+      h('p', { class: 'empty-t' }, 'No matches for “' + q + '”'),
+      h('p', { class: 'empty-s' }, 'Try a last name, a procedure like “chole” or “knee”, or a company like “Stryker”.'),
+      h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openSurgeonSheet(null, q) }, icon('plus'), 'Add “' + q + '” as a surgeon'))];
+  }
+  const out = [];
+  if (ss.length) out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, 'Surgeons · ' + ss.length), h('div', { class: 'list' }, ss.map(([id, s]) => surgeonRow(id, s)))));
+  if (ps.length) out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, 'Procedure cards · ' + ps.length), h('div', { class: 'list' }, ps.map(([id, p]) => procRow(id, p, true)))));
+  return out;
+}
+function installBanner() {
+  if (isStandalone() || state.installDismissed || !state.ready) return null;
+  const dismiss = h('button', { class: 'icon-btn icon-btn-sm', type: 'button', 'aria-label': 'Hide this tip', onclick: () => { state.installDismissed = true; store.setMeta('installDismissed', true); paintHome(); } }, icon('x'));
+  if (installPrompt) {
+    return h('div', { class: 'banner banner-install' }, icon('download'),
+      h('div', { class: 'banner-txt' }, h('b', null, 'Install OR Ready on this phone'), h('p', null, 'It gets its own icon and opens full screen, even without signal.')),
+      h('div', { class: 'banner-actions' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: runInstall }, 'Install'), dismiss));
+  }
+  const text = isIOS()
+    ? 'In Safari, tap Share (it may be under •••), then Add to Home Screen. It gets its own icon and works without signal.'
+    : 'Use your browser’s menu to install it or add it to your home screen. It gets its own icon and works without signal.';
+  return h('div', { class: 'banner banner-install' }, icon('download'),
+    h('div', { class: 'banner-txt' }, h('b', null, 'Put OR Ready on your home screen'), h('p', null, text)),
+    dismiss);
+}
+async function runInstall() {
+  if (!installPrompt) return;
+  const p = installPrompt;
+  installPrompt = null;
+  try { p.prompt(); await p.userChoice; } catch (e) { /* the browser decides */ }
+  refresh();
+}
+
+/* ---------- Surgeon page ---------- */
+function barNav(title, actions) {
+  const bar = $('#bar');
+  bar.className = 'bar';
+  put(bar, h('div', { class: 'bar-in bar-nav' },
+    h('button', { class: 'btn btn-ghost btn-back', type: 'button', onclick: back }, icon('back'), h('span', null, backLabel())),
+    h('span', { class: 'bar-title', 'aria-hidden': 'true' }, title || ''),
+    h('div', { class: 'bar-actions' }, actions)));
+  updateBarScrolled();
+}
+function barSurgeon() {
+  const id = state.view.id;
+  const s = state.surgeons.get(id);
+  barNav(s ? s.name : '', s && canEdit() ? [
+    h('button', { class: 'icon-btn star' + (s.pinned ? ' on' : ''), type: 'button', 'aria-pressed': s.pinned ? 'true' : 'false', 'aria-label': s.pinned ? 'Unpin surgeon' : 'Pin surgeon to the top', onclick: () => togglePin(id) }, icon('star')),
+    h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openSurgeonSheet(id) }, 'Edit'),
+  ] : null);
+}
+async function togglePin(id) {
+  const s = state.surgeons.get(id);
+  if (!s) return;
+  try {
+    await saveDoc('surgeons', id, Object.assign({}, s, { pinned: !s.pinned }));
+    toast(!s.pinned ? 'Pinned to the top of your list' : 'Unpinned');
+  } catch (e) { toast(saveError(), true); }
+}
+function paintSurgeon() {
+  const inner = $('#main-in');
+  if (!inner) return;
+  const id = state.view.id;
+  const s = state.surgeons.get(id);
+  if (!s) { put(inner, banners(), skeletonList()); return; }
+  const t = temperOf(s.temper);
+  const edit = key => () => openSurgeonSheet(id, null, key);
+  put(inner,
+    banners(),
+    s.sample ? banner('info', 'Sample card', 'This shows what a finished card looks like. Delete it once you’ve added your own surgeons.') : null,
+    h('section', { class: 'hero' },
+      avatar(s, 'lg'),
+      h('div', { class: 'hero-txt' },
+        h('h1', { class: 'hero-name' }, s.name),
+        (s.specialty || s.hospital) ? h('p', { class: 'hero-spec' }, [s.specialty, s.hospital].filter(Boolean).join(' · ')) : null,
+        t ? chip(t.l, null, t.e) : null)),
+    kitSection(s),
+    factsGrid(s),
+    h('section', { class: 'paper' },
+      roomPart(s, edit),
+      stylePart(s, edit),
+      part(h('span', { class: 'lab' }, icon('lock'), 'Private tips'), s.tips ? h('p', { class: 'tips' }, s.tips) : addLine('Add tips only you will see', edit('tips')))),
+    procsSection(id));
+}
+function kitSection(s) {
+  const kv = (label, v) => h('div', { class: 'k' }, h('span', { class: 'k-l' }, label), h('span', { class: 'k-v' + (v ? '' : ' is-empty') }, v || 'Not set'));
+  return h('section', { class: 'kit', 'aria-label': 'Gloves and gown' },
+    h('div', { class: 'glove' + (s.gloveSize ? '' : ' no-size') }, h('b', null, s.gloveSize ? gloveText(s.gloveSize) : '–'), h('small', null, 'Gloves')),
+    h('div', { class: 'kit-detail' }, kv('Glove notes', s.gloveNotes), kv('Gown', s.gown)));
+}
+function paceMeter(v) {
+  const n = { slow: 1, steady: 2, fast: 3 }[v] || 0;
+  return h('span', { class: 'meter', 'aria-hidden': 'true' }, [1, 2, 3].map(i => h('i', { class: i <= n ? 'on' : null })));
+}
+function factsGrid(s) {
+  const f = (label, v, lead) => h('div', { class: 'fact' }, h('span', { class: 'fact-l' }, label), h('span', { class: 'fact-v' + (v ? '' : ' is-empty') }, v ? lead : null, v || 'Not set'));
+  return h('section', { class: 'facts', 'aria-label': 'At the table' },
+    f('Hand', s.hand ? lab('hand', s.hand) + '-handed' : ''),
+    f('Stands', s.side ? 'Patient’s ' + lab('side', s.side).toLowerCase() : ''),
+    f('Pace', lab('pace', s.pace), paceMeter(s.pace)),
+    f('Talks with', s.comms === 'both' ? 'Signals + verbal' : lab('comms', s.comms)));
+}
+function roomPart(s, edit) {
+  const rows = [['Temperature', s.roomTemp], ['Lighting', s.lighting], ['Music', s.music]].filter(r => r[1]);
+  return part('Room', rows.length ? dl(rows) : addLine('Add temperature, lighting and music', edit('room')));
+}
+function stylePart(s, edit) {
+  const rows = [];
+  if (s.quizzes) rows.push(['Asks the team questions', chip(lab('quizzes', s.quizzes))]);
+  if (s.learners) rows.push(['PAs & residents', chip(lab('learners', s.learners))]);
+  if (s.anticipate) rows.push(['Next step before asking', chip(s.anticipate === 'yes' ? 'Yes, have it ready' : 'No, waits to ask')]);
+  if (s.timeout) rows.push(['Time-out', chip(lab('timeout', s.timeout), TIMEOUT_TONE[s.timeout])]);
+  const kids = [rows.length
+    ? h('ul', { class: 'kv' }, rows.map(([k, v]) => h('li', null, h('span', { class: 'kv-k' }, k), v)))
+    : addLine('Add how they work with the team', edit('style'))];
+  if (s.timeout === 'rushes' || s.timeout === 'skips') {
+    kids.push(callout('stop', 'The time-out is required before every incision.', 'If it gets rushed or skipped, speak up, and report it through your hospital’s safety reporting process.'));
+  }
+  return part('Work style', ...kids);
+}
+function procsSection(id) {
+  const procs = procsFor(id);
+  return h('section', { class: 'stack' },
+    h('div', { class: 'stack-head' },
+      h('h2', { class: 'sec-h' }, 'Procedure cards · ' + procs.length),
+      canEdit() && procs.length ? h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => openTemplatePicker(id) }, icon('plus'), 'Add') : null),
+    procs.length
+      ? h('div', { class: 'list' }, procs.map(([pid, p]) => procRow(pid, p, false)))
+      : h('div', { class: 'empty' },
+          h('p', { class: 'empty-s' }, 'No procedure cards yet. Start from a standard card and change what this surgeon does differently.'),
+          canEdit() ? h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openTemplatePicker(id) }, icon('plus'), 'Add procedure card') : null));
+}
+
+/* ---------- Procedure page: the card used during setup ---------- */
+function barProcedure() {
+  const id = state.view.id;
+  const p = state.procedures.get(id);
+  barNav(p ? p.name : '', p && canEdit() ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openProcSheet(id) }, 'Edit') : null);
+}
+let lastRecent = null;
+function paintProcedure() {
+  const inner = $('#main-in');
+  if (!inner) return;
+  const id = state.view.id;
+  const p = state.procedures.get(id);
+  if (!p) { put(inner, banners(), skeletonList()); return; }
+  if (lastRecent !== id) { lastRecent = id; rememberRecent(id); }
+  const s = state.surgeons.get(p.surgeonId) || {};
+  const t = temperOf(s.temper);
+  const edit = key => () => openProcSheet(id, null, key);
+  const quick = [
+    approachText(p) ? chip(approachText(p), 'accent') : null,
+    s.gloveSize ? chip('Gloves ' + gloveText(s.gloveSize), 'wrap') : null,
+    s.hand ? chip(lab('hand', s.hand) + '-handed') : null,
+    s.side ? chip('Stands patient’s ' + lab('side', s.side).toLowerCase()) : null,
+    s.pace ? chip(lab('pace', s.pace)) : null,
+    t ? chip(t.l, null, t.e) : null,
+  ].filter(Boolean);
+  const template = p.templateId ? C.STANDARD_CARDS.find(x => x.id === p.templateId) : null;
+
+  const sections = [
+    setupSection(p),
+    pullSection('Trays & instruments', id, [['Trays', 'tray', p.trays], ['Must-have instruments', 'inst', p.instruments], ['Have in the room (hold)', 'hold', p.hold]]),
+    implantsSection(p),
+    equipmentSection(p, id),
+    pullSection('Sutures & meds', id, [['Sutures', 'sut', p.sutures], ['Medications on the field', 'med', p.meds]]),
+    specimenSection(p),
+    photosSection(p, id),
+    p.notes ? h('section', { class: 'paper' }, part('Notes', h('p', { class: 'tips' }, p.notes))) : null,
+  ];
+  const missing = [
+    !hasSetup(p) && ['Setup', 'basics'],
+    !lines(p.trays).length && !lines(p.instruments).length && !lines(p.hold).length && ['Trays & instruments', 'trays'],
+    !hasImplants(p) && ['Implants & vendor', 'implants'],
+    !hasEquipment(p) && ['Equipment & settings', 'equipment'],
+    !lines(p.sutures).length && !lines(p.meds).length && ['Sutures & meds', 'sutures'],
+    !hasSpecimen(p) && ['Specimen & count', 'specimen'],
+    !p.notes && ['Notes', 'notes'],
+  ].filter(Boolean);
+
+  put(inner,
+    banners(),
+    h('section', { class: 'proc-hero' },
+      h('button', { class: 'by', type: 'button', onclick: () => go({ name: 'surgeon', id: p.surgeonId }) },
+        avatar(s, 'xs'), h('span', null, [s.name, s.specialty].filter(Boolean).join(' · ') || 'Surgeon')),
+      h('h1', { class: 'proc-name' }, p.name, p.sample ? ' ' : null, p.sample ? h('span', { class: 'tag' }, 'Sample') : null),
+      quick.length ? h('div', { class: 'quick' }, quick) : null,
+      template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null),
+    p.countNote ? callout('info', 'Count note:', p.countNote) : null,
+    sections,
+    canEdit() && missing.length ? h('section', { class: 'more' },
+      h('h2', { class: 'sec-h' }, 'Add to this card'),
+      h('div', { class: 'more-chips' }, missing.map(([label, key]) => h('button', { class: 'more-chip', type: 'button', onclick: edit(key) }, icon('plus'), label)))) : null);
+}
+function hasSetup(p) { return !!(p.positioning || p.prep || p.dressings); }
+function hasImplants(p) { return !!(p.vendor || p.system || p.sizes || p.repName || p.repPhone || p.repInRoom || lines(p.loaners).length || p.loanerNote || p.cement); }
+function hasEquipment(p) { return !!(p.power || (p.cArm && p.cArm !== '') || p.tourniquet || p.tourniquetPressure || p.esu || lines(p.machines).length); }
+function hasSpecimen(p) { return !!(p.specimen || (p.specimenHandling && p.specimenHandling.length) || p.specimenNotes || p.countNote); }
+
+function setupSection(p) {
+  if (!hasSetup(p)) return null;
+  const rows = [['Positioning', p.positioning], ['Skin prep', p.prep], ['Dressings', p.dressings]].filter(r => r[1]);
+  return h('section', { class: 'paper' }, part('Setup', dl(rows)));
+}
+function pullSection(title, pid, groups) {
+  const filled = groups.filter(g => lines(g[2]).length);
+  if (!filled.length) return null;
+  return h('section', { class: 'paper' },
+    h('div', { class: 'part part-head' }, h('h2', { class: 'sec-h' }, title), h('p', { class: 'hint-line' }, 'Tap items as you pull them.')),
+    filled.map(([label, key, text]) => pullPart(label, key, text, pid)));
+}
+function pullPart(title, key, text, pid) {
+  const items = lines(text);
+  const set = state.pulled[pid] || (state.pulled[pid] = new Set());
+  const counter = h('span', { class: 'count-pill' });
+  const keyOf = (it, i) => key + ':' + i + ':' + it;
+  const update = () => {
+    const n = items.filter((it, i) => set.has(keyOf(it, i))).length;
+    counter.textContent = n + '/' + items.length;
+    counter.classList.toggle('is-done', n === items.length);
+  };
+  const list = h('ul', { class: 'pull-list' }, items.map((it, i) => {
+    const k = keyOf(it, i);
+    const cid = 'pull-' + key + '-' + i;
+    const box = h('input', { type: 'checkbox', id: cid, class: 'sr-only', checked: set.has(k) });
+    box.addEventListener('change', () => { if (box.checked) set.add(k); else set.delete(k); update(); });
+    return h('li', null, h('label', { class: 'pull-item', for: cid }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')), h('span', { class: 'pull-t' }, it)));
+  }));
+  update();
+  return h('div', { class: 'part' }, h('h3', { class: 'sub-h' }, h('span', null, title), counter), list);
+}
+function implantsSection(p) {
+  if (!hasImplants(p)) return null;
+  const rows = [['Usual sizes', p.sizes], ['Cement', p.cement]].filter(r => r[1]);
+  const loaners = lines(p.loaners);
+  const phoneDigits = String(p.repPhone || '').replace(/[^\d+]/g, '');
+  return h('section', { class: 'paper' },
+    h('div', { class: 'part' },
+      h('h2', { class: 'sec-h' }, 'Implants & vendor'),
+      (p.vendor || p.system) ? h('div', { class: 'vendor' }, p.vendor ? h('span', { class: 'vendor-name' }, p.vendor) : null, p.system ? h('span', { class: 'vendor-sys' }, p.system) : null) : null,
+      rows.length ? dl(rows) : null),
+    (p.repName || p.repPhone || p.repInRoom) ? h('div', { class: 'part' },
+      h('h3', { class: 'sub-h' }, 'Vendor rep'),
+      h('div', { class: 'rep' },
+        h('div', { class: 'rep-who' },
+          h('b', null, p.repName || 'Rep'),
+          p.repPhone ? h('a', { class: 'rep-phone', href: phoneDigits ? 'tel:' + phoneDigits : null }, icon('phone'), p.repPhone) : null),
+        p.repInRoom ? chip(lab('repInRoom', p.repInRoom), p.repInRoom === 'required' ? 'warn' : null) : null)) : null,
+    (loaners.length || p.loanerNote) ? h('div', { class: 'part' },
+      h('h3', { class: 'sub-h' }, 'Loaner trays'),
+      loaners.length ? h('ul', { class: 'plain-list' }, loaners.map(x => h('li', null, x))) : null,
+      p.loanerNote ? callout('warn', null, p.loanerNote) : null) : null);
+}
+function equipmentSection(p, pid) {
+  if (!hasEquipment(p)) return null;
+  const carm = p.cArm ? [lab('cArm', p.cArm), p.cArmSide ? 'comes in from the ' + lab('cArmSide', p.cArmSide).toLowerCase() : '', p.cArmMonitor ? 'monitor: ' + p.cArmMonitor : ''].filter(Boolean).join(', ') : '';
+  const tq = (p.tourniquet || p.tourniquetPressure) ? [lab('tourniquet', p.tourniquet), p.tourniquetPressure].filter(Boolean).join(' · ') : '';
+  const rows = [['Power', p.power], ['C-arm', carm], ['Tourniquet', tq], ['Bovie', p.esu]].filter(r => r[1]);
+  const mach = lines(p.machines);
+  return h('section', { class: 'paper' },
+    rows.length ? part('Equipment & settings', dl(rows)) : null,
+    mach.length ? pullPart(rows.length ? 'Machines & extras' : 'Equipment & settings', 'mach', p.machines, pid) : null);
+}
+function specimenSection(p) {
+  if (!(p.specimen || (p.specimenHandling && p.specimenHandling.length) || p.specimenNotes)) return null;
+  const handling = (p.specimenHandling || []).map(v => lab('handling', v)).filter(Boolean);
+  const rows = [];
+  if (p.specimen) rows.push(['Expected', p.specimen]);
+  if (handling.length) rows.push(['Send', h('span', { class: 'chips-inline' }, handling.map(x => chip(x, x === 'Dry' || x === 'Fresh to pathology' ? 'warn' : null)))]);
+  if (p.specimenNotes) rows.push(['Notes', p.specimenNotes]);
+  return h('section', { class: 'paper' }, part('Specimen', dl(rows)));
+}
+function photosSection(p, id) {
+  const photos = p.photos || [];
+  if (!photos.length) return null;
+  return h('section', { class: 'stack' },
+    h('div', { class: 'stack-head' }, h('h2', { class: 'sec-h' }, 'Setup photos · ' + photos.length)),
+    h('div', { class: 'ph-grid' }, photos.map((aid, i) => h('button', { class: 'ph-view', type: 'button', 'aria-label': 'Open setup photo ' + (i + 1), onclick: () => openLightbox(photos, i) }, photoImg(aid, 'Setup photo ' + (i + 1))))));
+}
+
+/* ---------- Photo viewer ---------- */
+let lbKeys = null;
+function openLightbox(ids, start) {
+  let i = start;
+  const img = h('img', { class: 'lb-img', alt: '' });
+  const counter = h('span', { class: 'lb-count' });
+  const showAt = n => {
+    i = (n + ids.length) % ids.length;
+    img.removeAttribute('src');
+    photoURL(ids[i]).then(url => { if (url) img.src = url; }).catch(() => {});
+    img.alt = 'Setup photo ' + (i + 1) + ' of ' + ids.length;
+    counter.textContent = (i + 1) + ' / ' + ids.length;
+  };
+  const stage = h('div', { class: 'lb-stage' }, img);
+  const closeBtn = h('button', { class: 'lb-btn', type: 'button', 'aria-label': 'Close photos', onclick: closeLightbox }, icon('x'));
+  const box = h('div', { class: 'lb', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Setup photos' },
+    h('div', { class: 'lb-top' }, counter, closeBtn),
+    stage,
+    ids.length > 1 ? h('div', { class: 'lb-nav' },
+      h('button', { class: 'lb-btn', type: 'button', 'aria-label': 'Previous photo', onclick: () => showAt(i - 1) }, icon('left')),
+      h('button', { class: 'lb-btn', type: 'button', 'aria-label': 'Next photo', onclick: () => showAt(i + 1) }, icon('right'))) : null);
+  stage.addEventListener('click', e => { if (e.target === stage) closeLightbox(); });
+  let x0 = null;
+  stage.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  stage.addEventListener('touchend', e => {
+    if (x0 == null || ids.length < 2) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    x0 = null;
+    if (Math.abs(dx) > 40) showAt(dx < 0 ? i + 1 : i - 1);
+  });
+  put($('#lb-root'), box);
+  document.documentElement.classList.add('locked');
+  showAt(i);
+  lbKeys = e => {
+    if (e.key === 'Escape') closeLightbox();
+    else if (e.key === 'ArrowLeft' && ids.length > 1) showAt(i - 1);
+    else if (e.key === 'ArrowRight' && ids.length > 1) showAt(i + 1);
+  };
+  document.addEventListener('keydown', lbKeys);
+  closeBtn.focus();
+}
+function closeLightbox() {
+  const root = $('#lb-root');
+  if (!root || !root.firstChild) return;
+  root.replaceChildren();
+  if (lbKeys) document.removeEventListener('keydown', lbKeys);
+  lbKeys = null;
+  if (!$('#sheet-root').firstChild) document.documentElement.classList.remove('locked');
+}
+
+/* ---------- Sheets (full-screen forms) ---------- */
+function openSheet({ title, body, onSave, onClose, scrollTo, viewOnly, leftLabel }) {
+  const root = $('#sheet-root');
+  let dirty = false, busy = false;
+  const saveBtn = viewOnly ? null : h('button', { type: 'button', class: 'btn btn-primary btn-sm', id: 'sheet-save' }, 'Save');
+  const cancelBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'sheet-cancel' }, leftLabel || (viewOnly ? 'Done' : 'Cancel'));
+  const discard = h('div', { class: 'confirm-bar', hidden: true, role: 'alert' },
+    h('span', null, 'Discard your changes?'),
+    h('div', { class: 'confirm-actions' },
+      h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => { discard.hidden = true; } }, 'Keep editing'),
+      h('button', { type: 'button', class: 'btn btn-sm btn-danger', onclick: () => close(true) }, 'Discard')));
+  const panel = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
+    h('div', { class: 'sheet-head' }, h('div', { class: 'sheet-head-in' + (viewOnly ? ' view-only' : '') }, cancelBtn, h('h2', { class: 'sheet-title', id: 'sheet-title' }, title), saveBtn || h('span', { class: 'sheet-spacer' }))),
+    discard,
+    h('div', { class: 'sheet-body', id: 'sheet-body' }, h('div', { class: 'sheet-body-in' }, body)));
+  put(root, h('div', { class: 'sheet-scrim' }), panel);
+  document.documentElement.classList.add('locked');
+  if (!viewOnly) {
+    body.addEventListener('input', () => { dirty = true; });
+    body.addEventListener('change', () => { dirty = true; });
+  }
+  const onKey = e => { if (e.key === 'Escape') tryClose(); };
+  document.addEventListener('keydown', onKey);
+  function tryClose() {
+    if (busy) return;
+    if (dirty) { discard.hidden = false; const b = discard.querySelector('button'); if (b) b.focus(); }
+    else close(true);
+  }
+  function close(discarded) {
+    document.removeEventListener('keydown', onKey);
+    root.replaceChildren();
+    if (!$('#lb-root').firstChild) document.documentElement.classList.remove('locked');
+    sheetCtl = null;
+    if (onClose) onClose(discarded);
+  }
+  function setBusy(b, label) {
+    busy = b;
+    if (saveBtn) { saveBtn.disabled = b; saveBtn.textContent = b ? (label || 'Saving…') : 'Save'; }
+    cancelBtn.disabled = b;
+  }
+  cancelBtn.addEventListener('click', tryClose);
+  if (saveBtn) saveBtn.addEventListener('click', () => { if (!busy) onSave(); });
+  if (scrollTo) {
+    requestAnimationFrame(() => {
+      const el = document.getElementById(scrollTo);
+      if (!el) return;
+      if (el.tagName === 'DETAILS') el.open = true;
+      el.scrollIntoView({ block: 'start' });
+    });
+  }
+  sheetCtl = { close, tryClose, setBusy, markDirty: () => { dirty = true; }, isDirty: () => dirty };
+  return sheetCtl;
+}
+
+function group(id, title, ...kids) {
+  return h('section', { class: 'group', id, 'aria-labelledby': id + '-h' }, h('h3', { class: 'group-h', id: id + '-h' }, title), ...kids);
+}
+function fold(id, title, open, ...kids) {
+  return h('details', { class: 'fold', id, open },
+    h('summary', { class: 'fold-h' }, h('span', null, title), icon('down')),
+    h('div', { class: 'fold-body' }, ...kids));
+}
+function textField(id, name, label, value, o) {
+  o = o || {};
+  const input = h('input', {
+    class: 'input', id, name, type: o.type || 'text', value: value || '', placeholder: o.placeholder,
+    autocomplete: 'off', autocapitalize: o.cap || 'sentences', list: o.list, maxlength: o.max || 200, inputmode: o.inputmode,
+    'aria-describedby': o.err ? id + '-err' : null,
+  });
+  return h('div', { class: 'field' },
+    h('label', { class: 'field-l', for: id }, label, o.required ? h('span', { class: 'req' }, ' (required)') : null, o.private ? h('span', { class: 'private' }, icon('lock'), 'Private') : null),
+    o.hint ? h('p', { class: 'hint' }, o.hint) : null,
+    input,
+    o.quick ? quickAdd(input, o.quick, o.quickMode || 'csv') : null,
+    o.err ? h('p', { class: 'err', id: id + '-err', hidden: true }, o.err) : null);
+}
+function textArea(id, name, label, value, o) {
+  o = o || {};
+  const area = h('textarea', { class: 'input', id, name, rows: o.rows || 4, placeholder: o.placeholder, autocapitalize: 'sentences', maxlength: 4000, 'aria-describedby': o.hint ? id + '-hint' : null }, value || '');
+  return h('div', { class: 'field' },
+    h('label', { class: 'field-l', for: id }, label, o.private ? h('span', { class: 'private' }, icon('lock'), 'Private') : null),
+    o.hint ? h('p', { class: 'hint', id: id + '-hint' }, o.hint) : null,
+    area,
+    o.quick ? quickAdd(area, o.quick, 'lines') : null);
+}
+// A row of tap-to-add suggestions under a field. Tapping again removes it.
+function quickAdd(target, options, mode) {
+  const strip = h('div', { class: 'qa', role: 'group', 'aria-label': 'Quick add' });
+  const opts = () => (typeof options === 'function' ? options() : options) || [];
+  const has = opt => {
+    const v = target.value;
+    if (mode === 'lines') return lines(v).some(l => norm(l) === norm(opt));
+    if (mode === 'set') return norm(v) === norm(opt);
+    return norm(v).includes(norm(opt));
+  };
+  function toggle(opt) {
+    let v = target.value;
+    if (mode === 'lines') {
+      const ls = lines(v);
+      const i = ls.findIndex(l => norm(l) === norm(opt));
+      if (i >= 0) ls.splice(i, 1); else ls.push(opt);
+      v = ls.join('\n');
+    } else if (mode === 'set') {
+      v = has(opt) ? '' : opt;
+    } else if (has(opt)) {
+      const at = v.toLowerCase().indexOf(opt.toLowerCase());
+      if (at >= 0) v = v.slice(0, at) + v.slice(at + opt.length);
+      v = v.replace(/\s*,\s*(,\s*)+/g, ', ').replace(/^[\s,]+|[\s,]+$/g, '');
+    } else {
+      v = v.trim() ? v.trim().replace(/[,;]\s*$/, '') + ', ' + opt : opt;
+    }
+    target.value = v;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function paint() {
+    const list = opts();
+    strip.hidden = !list.length;
+    put(strip, list.map(opt => {
+      const on = has(opt);
+      return h('button', { type: 'button', class: 'qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => toggle(opt) }, icon(on ? 'check' : 'plus'), opt);
+    }));
+  }
+  target.addEventListener('input', paint);
+  strip.repaint = paint;
+  paint();
+  return strip;
+}
+function seg(name, label, opts, value, extra, o) {
+  o = o || {};
+  const lid = 'lbl-' + name;
+  return h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': lid, id: o.id },
+    h('span', { class: 'field-l', id: lid }, label, o.private ? h('span', { class: 'private' }, icon('lock'), 'Private') : null),
+    h('div', { class: 'seg-opts' + (extra ? ' ' + extra : '') }, opts.map(([v, l]) => {
+      const id = 'opt-' + name + '-' + v;
+      return h('label', { class: 'opt', for: id }, h('input', { type: 'radio', name, value: v, id, checked: value === v }), h('span', null, l));
+    })));
+}
+function multi(name, label, opts, values) {
+  const lid = 'lbl-' + name;
+  const set = new Set(values || []);
+  return h('div', { class: 'seg', role: 'group', 'aria-labelledby': lid },
+    h('span', { class: 'field-l', id: lid }, label),
+    h('div', { class: 'seg-opts' }, opts.map(([v, l]) => {
+      const id = 'opt-' + name + '-' + v;
+      return h('label', { class: 'opt opt-check', for: id }, h('input', { type: 'checkbox', name, value: v, id, checked: set.has(v) }), h('span', null, icon('check'), l));
+    })));
+}
+function moodPicker(value) {
+  return h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'lbl-temper' },
+    h('span', { class: 'field-l', id: 'lbl-temper' }, 'Most days, this surgeon is…', h('span', { class: 'private' }, icon('lock'), 'Private')),
+    h('div', { class: 'moods' }, TEMPERS.map(t => {
+      const id = 'opt-temper-' + t.v;
+      return h('label', { class: 'opt mood', for: id },
+        h('input', { type: 'radio', name: 'temper', value: t.v, id, checked: value === t.v }),
+        h('span', null, h('span', { class: 'e', 'aria-hidden': 'true' }, t.e), h('span', null, t.l)));
+    })));
+}
+// Tapping a picked option again clears it, so "not sure" stays possible.
+function radioToggle(form) {
+  const last = {};
+  form.querySelectorAll('input[type=radio]:checked').forEach(r => { last[r.name] = r.value; });
+  form.addEventListener('click', e => {
+    const r = e.target;
+    if (!(r instanceof HTMLInputElement) || r.type !== 'radio') return;
+    if (last[r.name] === r.value) {
+      r.checked = false;
+      last[r.name] = null;
+      r.dispatchEvent(new Event('change', { bubbles: true }));
+    } else last[r.name] = r.value;
+  });
+  form.addEventListener('change', e => {
+    const r = e.target;
+    if (r instanceof HTMLInputElement && r.type === 'radio' && r.checked) last[r.name] = r.value;
+  });
+}
+function dangerZone(label, question, onDelete) {
+  const confirm = h('div', { class: 'danger-confirm', hidden: true },
+    h('p', null, question),
+    h('div', { class: 'confirm-actions' },
+      h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => { confirm.hidden = true; btn.hidden = false; } }, 'Keep it'),
+      h('button', { type: 'button', class: 'btn btn-sm btn-danger', onclick: onDelete }, icon('trash'), 'Delete')));
+  const btn = h('button', { type: 'button', class: 'btn btn-danger btn-block', onclick: () => { btn.hidden = true; confirm.hidden = false; } }, icon('trash'), label);
+  return h('div', { class: 'danger' }, btn, confirm);
+}
+function formValues(form) {
+  const fd = new FormData(form);
+  const get = k => String(fd.get(k) || '').trim();
+  get.all = k => fd.getAll(k).map(String);
+  return get;
+}
+function requireField(form, id, ok) {
+  const err = form.querySelector('#' + id + '-err');
+  if (err) err.hidden = ok;
+  if (!ok) {
+    const el = form.querySelector('#' + id);
+    if (el) {
+      const d = el.closest('details');
+      if (d) d.open = true;
+      el.focus();
+      el.scrollIntoView({ block: 'center' });
+    }
+  }
+  return ok;
+}
+function datalist(id, values) {
+  let dlEl = document.getElementById(id);
+  if (!dlEl) { dlEl = h('datalist', { id }); document.body.append(dlEl); }
+  put(dlEl, values.map(v => h('option', { value: v })));
+  return id;
+}
+
+/* ---------- Surgeon form ---------- */
+function openSurgeonSheet(id, prefillName, scrollKey) {
+  const s = id ? (state.surgeons.get(id) || {}) : {};
+  datalist('dl-specialties', C.SPECIALTIES);
+  datalist('dl-hospitals', hospitals());
+  const form = h('form', { class: 'form', id: 'surgeon-form', novalidate: true, onsubmit: e => e.preventDefault() },
+    group('grp-who', 'Surgeon',
+      textField('sf-name', 'name', 'Name', s.name || prefillName || '', { placeholder: 'Dr. First Last', cap: 'words', required: true, err: 'Add the surgeon’s name.' }),
+      textField('sf-spec', 'specialty', 'Specialty', s.specialty, { placeholder: 'e.g. General Surgery', cap: 'words', list: 'dl-specialties' }),
+      textField('sf-hosp', 'hospital', 'Hospital', s.hospital, { placeholder: 'Where you work with this surgeon', cap: 'words', list: 'dl-hospitals', quick: hospitals().slice(0, 8), quickMode: 'set' })),
+    group('grp-table', 'At the table',
+      seg('hand', 'Dominant hand', OPTS.hand, s.hand),
+      seg('side', 'Stands on the patient’s', OPTS.side, s.side),
+      seg('pace', 'Pace', OPTS.pace, s.pace),
+      seg('comms', 'Talks with', OPTS.comms, s.comms)),
+    group('grp-kit', 'Gloves & gown',
+      seg('gloveSize', 'Glove size', GLOVES.map(g => [g, gloveText(g)]), s.gloveSize, 'gloves'),
+      textField('sf-glove', 'gloveNotes', 'Glove brand & notes', s.gloveNotes, { placeholder: 'e.g. Biogel PI, double gloves' }),
+      textField('sf-gown', 'gown', 'Gown', s.gown, { placeholder: 'e.g. Large, reinforced' })),
+    group('grp-room', 'Room',
+      textField('sf-temp', 'roomTemp', 'Room temperature', s.roomTemp, { placeholder: 'e.g. 64°F, likes it cold' }),
+      textField('sf-light', 'lighting', 'Lighting', s.lighting, { placeholder: 'e.g. Dim for the lap portion' }),
+      textField('sf-music', 'music', 'Music', s.music, { placeholder: 'e.g. Classic rock, low volume' })),
+    group('grp-temper', 'Temper',
+      moodPicker(s.temper),
+      h('p', { class: 'hint' }, 'Only you see this. It stays on your phone and is never shared.')),
+    group('grp-style', 'Work style',
+      seg('quizzes', 'Asks the team questions', OPTS.quizzes, s.quizzes),
+      seg('learners', 'PAs & residents', OPTS.learners, s.learners),
+      seg('anticipate', 'Wants the next step before asking', OPTS.anticipate, s.anticipate),
+      seg('timeout', 'Time-out', OPTS.timeout, s.timeout)),
+    group('grp-tips', 'Private tips',
+      textArea('sf-tips', 'tips', 'Tips', s.tips, { rows: 4, private: true, placeholder: 'e.g. Have the clip applier loaded before she asks', hint: 'Keep it professional. Write it as if the surgeon could read it.' })));
+  radioToggle(form);
+  let ctl;
+  if (id) {
+    const n = procsFor(id).length;
+    form.append(dangerZone('Delete surgeon', 'Delete ' + (s.name || 'this surgeon') + (n ? ' and ' + plural(n, 'procedure card') : '') + '? This can’t be undone.', doDelete));
+  }
+  ctl = openSheet({ title: id ? 'Edit surgeon' : 'New surgeon', body: form, onSave: save, scrollTo: scrollKey ? 'grp-' + scrollKey : null });
+
+  async function save() {
+    const g = formValues(form);
+    const body = Object.assign({}, s, {
+      name: g('name'), specialty: g('specialty'), hospital: g('hospital'),
+      hand: g('hand'), side: g('side'), pace: g('pace'), comms: g('comms'),
+      gloveSize: g('gloveSize'), gloveNotes: g('gloveNotes'), gown: g('gown'),
+      roomTemp: g('roomTemp'), lighting: g('lighting'), music: g('music'),
+      temper: g('temper'),
+      quizzes: g('quizzes'), learners: g('learners'), anticipate: g('anticipate'), timeout: g('timeout'),
+      tips: g('tips'),
+    });
+    if (!requireField(form, 'sf-name', !!body.name)) return;
+    body.createdAt = s.createdAt || nowIso();
+    body.updatedAt = nowIso();
+    const sid = id || newId();
+    ctl.setBusy(true);
+    try { await saveDoc('surgeons', sid, body); }
+    catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    toast(id ? 'Changes saved' : 'Surgeon added');
+    if (!id) go({ name: 'surgeon', id: sid });
+  }
+  async function doDelete() {
+    ctl.setBusy(true, 'Deleting…');
+    try {
+      for (const [pid, p] of procsFor(id)) {
+        await removeDoc('procedures', pid);
+        (p.photos || []).forEach(dropPhoto);
+      }
+      await removeDoc('surgeons', id);
+    } catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    if (state.view.name !== 'home') goHome();
+    toast('Surgeon deleted');
+  }
+}
+
+/* ---------- Standard card picker ---------- */
+function openTemplatePicker(surgeonId) {
+  const s = state.surgeons.get(surgeonId) || {};
+  const input = h('input', { class: 'input', id: 'tp-q', type: 'search', placeholder: 'Search standard cards', autocomplete: 'off', 'aria-label': 'Search standard cards' });
+  const listBox = h('div', { class: 'tp-list' });
+  let ctl = null;
+  const pick = t => { ctl.close(false); openProcSheet(null, surgeonId, null, t); };
+  const paint = () => {
+    const q = input.value.trim();
+    const cards = C.STANDARD_CARDS.filter(t => !q || matches(t.name + ' ' + t.specialty, q));
+    const specs = [...new Set(cards.map(t => t.specialty))];
+    const mine = norm(s.specialty);
+    specs.sort((a, b) => (norm(b) === mine) - (norm(a) === mine));
+    put(listBox,
+      cards.length ? specs.map(sp => h('section', { class: 'stack' },
+        h('h3', { class: 'sec-h' }, sp),
+        h('div', { class: 'list' }, cards.filter(t => t.specialty === sp).map(t => h('button', { class: 'row row-tight', type: 'button', onclick: () => pick(t) },
+          h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, h('span', { class: 't' }, t.name)), h('span', { class: 'row-sub' }, [lab('approach', t.approach), lines((t.trays || []).join('\n'))[0]].filter(Boolean).join(' · '))),
+          icon('chev')))))) : h('p', { class: 'muted' }, 'No standard card matches. Start from scratch instead.'));
+  };
+  input.addEventListener('input', paint);
+  const body = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, 'Card for ', h('strong', null, s.name || 'this surgeon')),
+    h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => { ctl.close(false); openProcSheet(null, surgeonId); } }, icon('plus'), 'Start from scratch'),
+    h('div', { class: 'tp-head' },
+      h('h3', { class: 'group-h' }, 'Or start from a standard card'),
+      h('p', { class: 'hint' }, 'Pick the closest one, then change only what this surgeon does differently. Check it against your hospital’s card.')),
+    input,
+    listBox);
+  paint();
+  ctl = openSheet({ title: 'New procedure card', body, viewOnly: true, leftLabel: 'Cancel' });
+}
+function fromTemplate(t, surgeonId) {
+  const p = { surgeonId, templateId: t.id };
+  for (const [k, v] of Object.entries(t)) {
+    if (k === 'id' || k === 'specialty') continue;
+    p[k] = Array.isArray(v) && k !== 'specimenHandling' ? v.join('\n') : v;
+  }
+  return p;
+}
+
+/* ---------- Procedure form ---------- */
+async function shrinkPhoto(file) {
+  if (file.type === 'image/gif') return file;
+  try {
+    let src = null;
+    if (window.createImageBitmap) {
+      try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { src = null; }
+    }
+    if (!src) {
+      const url = URL.createObjectURL(file);
+      try {
+        src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+      } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
+    }
+    const w = src.naturalWidth || src.width, ht = src.naturalHeight || src.height;
+    const k = Math.min(1, 1600 / Math.max(w, ht));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k));
+    c.height = Math.max(1, Math.round(ht * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    if (typeof src.close === 'function') src.close();
+    const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+    if (out && out.size) return out;
+  } catch (e) { /* fall through */ }
+  if (PHOTO_TYPES.has(file.type)) return file;
+  throw new Error('unsupported');
+}
+function photoField(draft, onChange) {
+  const grid = h('div', { class: 'ph-grid' });
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, id: 'pf-file', class: 'sr-only', tabindex: '-1' });
+  file.addEventListener('change', () => {
+    const files = [...file.files];
+    file.value = '';
+    if (files.length) addPhotos(files);
+  });
+  async function addPhotos(files) {
+    for (const f of files) {
+      const tile = { uploading: true, preview: URL.createObjectURL(f) };
+      draft.photos.push(tile);
+      paint();
+      onChange();
+      try {
+        const blob = await shrinkPhoto(f);
+        const id = await addPhoto(blob);
+        if (draft.closed) { dropPhoto(id); continue; }
+        tile.id = id;
+        tile.uploading = false;
+        draft.fresh.add(id);
+      } catch (e) {
+        const i = draft.photos.indexOf(tile);
+        if (i >= 0) draft.photos.splice(i, 1);
+        if (!draft.closed) toast('Couldn’t add that photo. Try a JPG or PNG.', true);
+      }
+      if (!draft.closed) paint();
+    }
+  }
+  function paint() {
+    const tiles = draft.photos.map((t, i) => h('div', { class: 'ph-tile' + (t.uploading ? ' is-up' : '') },
+      t.preview ? h('img', { src: t.preview, alt: 'Setup photo ' + (i + 1) }) : photoImg(t.id, 'Setup photo ' + (i + 1)),
+      t.uploading
+        ? h('span', { class: 'ph-spin', role: 'status', 'aria-label': 'Adding photo' })
+        : h('button', { type: 'button', class: 'ph-del', 'aria-label': 'Remove photo ' + (i + 1), onclick: () => { draft.photos.splice(draft.photos.indexOf(t), 1); paint(); onChange(); } }, icon('x'))));
+    put(grid, tiles, h('button', { type: 'button', class: 'ph-add', id: 'pf-add', onclick: () => file.click() }, icon('camera'), h('span', null, 'Add photo')));
+  }
+  paint();
+  return h('div', { class: 'field' }, grid, file,
+    h('p', { class: 'hint' }, 'Back table, Mayo stand, positioning. Keep patients, faces and anything with patient information out of the picture.'));
+}
+function openProcSheet(pid, surgeonId, scrollKey, template) {
+  const base = pid ? (state.procedures.get(pid) || {}) : (template ? fromTemplate(template, surgeonId) : {});
+  const p = base;
+  const sid = p.surgeonId || surgeonId;
+  const s = state.surgeons.get(sid) || {};
+  const draft = { photos: (pid ? (p.photos || []) : []).map(id => ({ id })), fresh: new Set(), closed: false };
+  let ctl = null;
+  datalist('dl-robots', C.ROBOTS);
+  datalist('dl-vendors', C.VENDORS.map(v => v.name));
+  datalist('dl-trays', C.TRAYS);
+  datalist('dl-cements', C.CEMENTS);
+  datalist('dl-power', C.POWER);
+
+  const vendorField = textField('pf-vendor', 'vendor', 'Company', p.vendor, { placeholder: 'e.g. Stryker', cap: 'words', list: 'dl-vendors', quick: C.VENDORS.map(v => v.name), quickMode: 'set' });
+  const vendorInput = vendorField.querySelector('input');
+  const systemsFor = () => { const v = C.VENDORS.find(x => norm(x.name) === norm(vendorInput.value)); return v ? v.systems : []; };
+  const systemField = textField('pf-system', 'system', 'Implant system', p.system, { placeholder: 'e.g. Triathlon knee', cap: 'words', quick: systemsFor, quickMode: 'set' });
+  const systemStrip = systemField.querySelector('.qa');
+  vendorInput.addEventListener('input', () => { if (systemStrip) systemStrip.repaint(); });
+
+  const filledImplants = hasImplants(p), filledEquip = hasEquipment(p), filledSpec = hasSpecimen(p);
+  const form = h('form', { class: 'form', id: 'proc-form', novalidate: true, onsubmit: e => e.preventDefault() },
+    h('p', { class: 'form-for' }, 'Card for ', h('strong', null, s.name || 'this surgeon')),
+    template ? callout('info', 'Started from the standard ' + template.name.toLowerCase() + ' card.', 'Change anything this surgeon does differently, and check it against your hospital’s card.') : null,
+    fold('grp-basics', 'Procedure & setup', true,
+      textField('pf-name', 'name', 'Procedure name', p.name, { placeholder: 'e.g. Laparoscopic cholecystectomy', required: true, err: 'Add the procedure name.' }),
+      seg('approach', 'Approach', OPTS.approach, p.approach),
+      textField('pf-robot', 'robot', 'Robot or navigation', p.robot, { placeholder: 'e.g. da Vinci Xi, Mako', list: 'dl-robots', quick: C.ROBOTS, quickMode: 'set' }),
+      textField('pf-pos', 'positioning', 'Positioning', p.positioning, { placeholder: 'e.g. Supine, arms out', quick: C.POSITIONS }),
+      textField('pf-prep', 'prep', 'Skin prep', p.prep, { placeholder: 'e.g. ChloraPrep', quick: C.PREPS }),
+      textField('pf-dress', 'dressings', 'Dressings', p.dressings, { placeholder: 'e.g. Dermabond', quick: C.DRESSINGS })),
+    fold('grp-trays', 'Trays & instruments', true,
+      textArea('pf-trays', 'trays', 'Trays', p.trays, { rows: 2, hint: 'One per line. Main tray first, then add-ons.', placeholder: 'Laparoscopy tray', quick: C.TRAYS }),
+      textArea('pf-inst', 'instruments', 'Must-have instruments', p.instruments, { rows: 5, hint: 'One per line. What this surgeon always wants open.', placeholder: '#10 blade\nMetzenbaum scissors', quick: C.INSTRUMENTS }),
+      textArea('pf-hold', 'hold', 'Have in the room (hold)', p.hold, { rows: 2, hint: 'Ready in the room but not opened.', placeholder: 'Open conversion tray', quick: C.HOLD })),
+    fold('grp-implants', 'Implants & vendor', filledImplants,
+      vendorField,
+      systemField,
+      textField('pf-sizes', 'sizes', 'Usual sizes', p.sizes, { placeholder: 'e.g. Femur 4–5, tibia 4, poly 9–11' }),
+      textField('pf-rep', 'repName', 'Rep name', p.repName, { placeholder: 'Name', cap: 'words' }),
+      textField('pf-repphone', 'repPhone', 'Rep phone', p.repPhone, { type: 'tel', inputmode: 'tel', placeholder: 'e.g. (201) 555-0142' }),
+      seg('repInRoom', 'Rep in the room', OPTS.repInRoom, p.repInRoom),
+      textArea('pf-loaners', 'loaners', 'Loaner trays', p.loaners, { rows: 2, hint: 'One per line.', placeholder: 'Knee instrument set 1 of 3' }),
+      textField('pf-loanernote', 'loanerNote', 'Loaner note', p.loanerNote, { placeholder: 'e.g. Must arrive the day before for sterilization' }),
+      textField('pf-cement', 'cement', 'Cement', p.cement, { placeholder: 'e.g. Simplex P with Tobramycin', list: 'dl-cements', quick: C.CEMENTS, quickMode: 'set' })),
+    fold('grp-equipment', 'Equipment & settings', filledEquip,
+      textField('pf-power', 'power', 'Power equipment', p.power, { placeholder: 'e.g. Stryker System 8, 2 batteries', list: 'dl-power', quick: C.POWER, quickMode: 'set' }),
+      seg('cArm', 'C-arm', OPTS.cArm, p.cArm),
+      seg('cArmSide', 'C-arm comes in from', OPTS.cArmSide, p.cArmSide),
+      textField('pf-monitor', 'cArmMonitor', 'C-arm monitor', p.cArmMonitor, { placeholder: 'e.g. Head of the bed, patient’s right' }),
+      seg('tourniquet', 'Tourniquet', OPTS.tourniquet, p.tourniquet),
+      textField('pf-tqp', 'tourniquetPressure', 'Tourniquet pressure', p.tourniquetPressure, { placeholder: 'e.g. 250 mmHg' }),
+      textField('pf-esu', 'esu', 'Bovie settings', p.esu, { placeholder: 'e.g. Cut 30, Coag 30' }),
+      textArea('pf-mach', 'machines', 'Machines & extras', p.machines, { rows: 2, hint: 'One per line.', placeholder: 'Bair Hugger\nSmoke evacuator', quick: C.MACHINES })),
+    fold('grp-sutures', 'Sutures & meds', true,
+      textArea('pf-sut', 'sutures', 'Sutures', p.sutures, { rows: 3, hint: 'One per line.', placeholder: '0 Vicryl UR-6\n4-0 Monocryl', quick: C.SUTURES }),
+      textArea('pf-med', 'meds', 'Medications on the field', p.meds, { rows: 2, hint: 'One per line.', placeholder: 'Bupivacaine 0.25% with epi, 20 mL', quick: C.MEDS })),
+    fold('grp-specimen', 'Specimen & count', filledSpec,
+      textField('pf-spec', 'specimen', 'Expected specimen', p.specimen, { placeholder: 'e.g. Gallbladder' }),
+      multi('specimenHandling', 'Send it', OPTS.handling, p.specimenHandling),
+      textField('pf-specnotes', 'specimenNotes', 'Labeling or culture notes', p.specimenNotes, { placeholder: 'e.g. Label right and left separately' }),
+      textField('pf-count', 'countNote', 'Count note', p.countNote, { placeholder: 'e.g. Closes fast, start the closing count early', hint: 'One line, only what’s different in this case. Counts always follow hospital policy.' })),
+    fold('grp-photos', 'Setup photos', true, photoField(draft, () => { if (ctl) ctl.markDirty(); })),
+    fold('grp-notes', 'Notes', !!p.notes,
+      textArea('pf-notes', 'notes', 'Notes', p.notes, { rows: 4, placeholder: 'Anything else the team should know' })));
+  radioToggle(form);
+  if (pid) form.append(dangerZone('Delete procedure card', 'Delete the ' + (p.name || 'procedure') + ' card? This can’t be undone.', doDelete));
+  const scrollMap = { basics: 'grp-basics', trays: 'grp-trays', implants: 'grp-implants', equipment: 'grp-equipment', sutures: 'grp-sutures', specimen: 'grp-specimen', photos: 'grp-photos', notes: 'grp-notes' };
+  ctl = openSheet({
+    title: pid ? 'Edit procedure card' : 'New procedure card',
+    body: form,
+    onSave: save,
+    onClose: discarded => {
+      draft.closed = true;
+      for (const t of draft.photos) if (t.preview) URL.revokeObjectURL(t.preview);
+      if (discarded) draft.fresh.forEach(dropPhoto);
+    },
+    scrollTo: scrollKey ? scrollMap[scrollKey] : null,
+  });
+  if (template) ctl.markDirty();
+
+  async function save() {
+    if (draft.photos.some(t => t.uploading)) { toast('Wait for the photos to finish adding.'); return; }
+    const g = formValues(form);
+    const body = {
+      surgeonId: sid,
+      templateId: p.templateId || null,
+      name: g('name'), approach: g('approach'), robot: g('robot'),
+      positioning: g('positioning'), prep: g('prep'), dressings: g('dressings'),
+      trays: g('trays'), instruments: g('instruments'), hold: g('hold'),
+      vendor: g('vendor'), system: g('system'), sizes: g('sizes'),
+      repName: g('repName'), repPhone: g('repPhone'), repInRoom: g('repInRoom'),
+      loaners: g('loaners'), loanerNote: g('loanerNote'), cement: g('cement'),
+      power: g('power'), cArm: g('cArm'), cArmSide: g('cArmSide'), cArmMonitor: g('cArmMonitor'),
+      tourniquet: g('tourniquet'), tourniquetPressure: g('tourniquetPressure'), esu: g('esu'), machines: g('machines'),
+      sutures: g('sutures'), meds: g('meds'),
+      specimen: g('specimen'), specimenHandling: g.all('specimenHandling'), specimenNotes: g('specimenNotes'), countNote: g('countNote'),
+      photos: draft.photos.map(t => t.id).filter(Boolean),
+      notes: g('notes'),
+    };
+    if (!requireField(form, 'pf-name', !!body.name)) return;
+    body.createdAt = p.createdAt || nowIso();
+    body.updatedAt = nowIso();
+    if (p.sample) body.sample = true;
+    const id = pid || newId();
+    ctl.setBusy(true);
+    try { await saveDoc('procedures', id, body); }
+    catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    const kept = new Set(body.photos);
+    const gone = [...(pid ? (p.photos || []) : []), ...draft.fresh].filter(a => !kept.has(a));
+    ctl.close(false);
+    gone.forEach(dropPhoto);
+    toast(pid ? 'Changes saved' : 'Procedure card added');
+    if (!pid) go({ name: 'procedure', id });
+  }
+  async function doDelete() {
+    ctl.setBusy(true, 'Deleting…');
+    try { await removeDoc('procedures', pid); }
+    catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    [...(p.photos || []), ...draft.fresh].forEach(dropPhoto);
+    toast('Procedure card deleted');
+  }
+}
+
+/* ---------- Sample cards ---------- */
+async function addSamples() {
+  const stamp = nowIso();
+  const gen = 'sample-' + newId().slice(0, 10);
+  const ortho = 'sample-' + newId().slice(0, 10);
+  try {
+    await saveDoc('surgeons', gen, {
+      name: 'Dr. Maya Sample', specialty: 'General Surgery', hospital: 'Sample Hospital',
+      hand: 'right', side: 'left', pace: 'fast', comms: 'both',
+      gloveSize: '7', gloveNotes: 'Biogel PI, double gloves (7½ under)', gown: 'Large, reinforced',
+      roomTemp: '64°F, likes it cold', lighting: 'Room lights dimmed for the lap portion', music: 'Soft jazz, low volume',
+      temper: 'calm', quizzes: 'sometimes', learners: 'likes', anticipate: 'yes', timeout: 'always',
+      tips: 'Have the clip applier loaded before she asks.\nKeep the room quiet during the critical view of safety.',
+      sample: true, createdAt: stamp, updatedAt: stamp,
+    });
+    for (const tid of ['lap-chole', 'open-inguinal-hernia']) {
+      const t = C.STANDARD_CARDS.find(x => x.id === tid);
+      const p = Object.assign(fromTemplate(t, gen), { sample: true, createdAt: stamp, updatedAt: stamp });
+      if (tid === 'lap-chole') p.countNote = 'Ports close fast. Start the closing count when the bag comes out.';
+      await saveDoc('procedures', 'sample-' + newId().slice(0, 10), p);
+    }
+    await saveDoc('surgeons', ortho, {
+      name: 'Dr. Alex Sample', specialty: 'Orthopedics', hospital: 'Sample Hospital',
+      hand: 'left', side: 'right', pace: 'steady', comms: 'verbal',
+      gloveSize: '8', gloveNotes: 'Biogel Ortho, double gloves', gown: 'XL, reinforced',
+      roomTemp: '62°F', lighting: 'Full lights', music: 'Classic rock',
+      temper: 'business', quizzes: 'often', learners: 'either', anticipate: 'yes', timeout: 'always',
+      tips: 'Wants the saw handed with the blade already locked.',
+      sample: true, createdAt: stamp, updatedAt: stamp,
+    });
+    const tka = Object.assign(fromTemplate(C.STANDARD_CARDS.find(x => x.id === 'tka'), ortho), {
+      approach: 'robotic', robot: 'Mako (Stryker)',
+      vendor: 'Stryker', system: 'Triathlon knee', sizes: 'Femur 4–5, tibia 4, poly 9–11',
+      repName: 'Sample rep', repPhone: '(201) 555-0142', repInRoom: 'required',
+      loaners: 'Triathlon instrument sets\nMako knee instrument set', loanerNote: 'Loaners must arrive the day before for sterilization.',
+      cement: 'Simplex P with Tobramycin', power: 'Stryker System 8, 2 batteries',
+      tourniquetPressure: '300 mmHg', esu: 'Cut 30, Coag 30',
+      countNote: 'Closes fast once the cement sets. Start the closing count early.',
+      sample: true, createdAt: stamp, updatedAt: stamp,
+    });
+    await saveDoc('procedures', 'sample-' + newId().slice(0, 10), tka);
+    toast('Sample cards added');
+  } catch (e) { toast(saveError(), true); }
+}
+
+/* ---------- Settings: install, backup, restore, about ---------- */
+let pendingBackup = null;
+function openSettings() {
+  const status = h('p', { class: 'hint', id: 'backup-status' }, state.lastBackup ? 'Last backup: ' + shortDate(state.lastBackup) : 'No backup yet.');
+  const saveAgain = h('button', { class: 'btn btn-primary btn-block', type: 'button', hidden: true, onclick: () => shareBackup(pendingBackup, saveAgain, status) }, icon('download'), 'Save the backup file');
+  const backupBtn = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => makeBackup(backupBtn, saveAgain, status) }, icon('download'), 'Back up now');
+  const restoreInput = h('input', { type: 'file', accept: 'application/json,.json', id: 'restore-file', class: 'sr-only', tabindex: '-1' });
+  const restoreConfirm = h('div', { class: 'danger-confirm', hidden: true });
+  restoreInput.addEventListener('change', () => {
+    const f = restoreInput.files && restoreInput.files[0];
+    restoreInput.value = '';
+    if (f) prepareRestore(f, restoreConfirm);
+  });
+  const installPart = isStandalone() ? null : h('section', { class: 'group' },
+    h('h3', { class: 'group-h' }, 'Put it on your home screen'),
+    isIOS()
+      ? h('ol', { class: 'steps' }, h('li', null, 'Open this page in Safari.'), h('li', null, 'Tap Share. It may be under •••.'), h('li', null, 'Tap Add to Home Screen, then Add.'))
+      : installPrompt
+        ? h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: runInstall }, icon('download'), 'Install OR Ready')
+        : h('p', { class: 'hint' }, 'Open your browser’s menu and choose Install app or Add to Home Screen.'));
+  const body = h('div', { class: 'form' },
+    installPart,
+    h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, 'Backup'),
+      h('p', null, 'Your cards are saved only on this phone. Back up now and then, and keep the file somewhere safe like iCloud Drive, Google Drive or email, so a new phone can get everything back.'),
+      status, backupBtn, saveAgain,
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => restoreInput.click() }, icon('upload'), 'Restore from a backup file'),
+      restoreInput, restoreConfirm),
+    h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, 'Privacy'),
+      h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces and private tips stay on this phone.')),
+    h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, 'About'),
+      h('p', null, 'OR Ready ' + APP_VERSION + '. Preference cards for OR nurses and surgical techs. Standard cards are starting points; always check them against your hospital’s own cards.')));
+  openSheet({ title: 'Settings', body, viewOnly: true });
+}
+async function makeBackup(btn, saveAgain, status) {
+  btn.disabled = true;
+  btn.textContent = 'Preparing…';
+  try {
+    if (state.storage !== 'device') throw new Error('no-storage');
+    const data = await store.exportBackup();
+    const name = 'or-ready-backup-' + nowIso().slice(0, 10) + '.json';
+    pendingBackup = new File([JSON.stringify(data)], name, { type: 'application/json' });
+    await shareBackup(pendingBackup, saveAgain, status);
+  } catch (e) {
+    toast('Couldn’t make a backup on this device.', true);
+  } finally {
+    btn.disabled = false;
+    put(btn, icon('download'), 'Back up now');
+  }
+}
+async function shareBackup(file, saveAgain, status) {
+  if (!file) return;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'OR Ready backup' });
+      await markBackedUp(status, saveAgain);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      saveAgain.hidden = false;   // The phone needs one more tap to open the share sheet.
+    }
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const a = h('a', { href: url, download: file.name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  await markBackedUp(status, saveAgain);
+}
+async function markBackedUp(status, saveAgain) {
+  state.lastBackup = nowIso();
+  store.setMeta('lastBackup', state.lastBackup);
+  if (status) status.textContent = 'Last backup: ' + shortDate(state.lastBackup);
+  if (saveAgain) saveAgain.hidden = true;
+  toast('Backup saved');
+  refresh();
+}
+async function prepareRestore(file, box) {
+  let parsed;
+  try { parsed = store.readBackup(JSON.parse(await file.text())); }
+  catch (e) { toast('That file isn’t an OR Ready backup.', true); return; }
+  put(box,
+    h('p', null, 'Add ' + plural(parsed.surgeons.length, 'surgeon') + ' and ' + plural(parsed.procedures.length, 'card') + ' from this backup? Cards already on this phone stay. Matching cards are replaced with the backup’s version.'),
+    h('div', { class: 'confirm-actions' },
+      h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => { box.hidden = true; } }, 'Cancel'),
+      h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => runRestore(parsed, box) }, 'Restore')));
+  box.hidden = false;
+}
+async function runRestore(parsed, box) {
+  try {
+    if (state.storage === 'device') {
+      await store.importBackup(parsed);
+      const [surgeons, procedures] = await Promise.all([store.getAll('surgeons'), store.getAll('procedures')]);
+      state.surgeons = new Map(surgeons.map(s => [s.id, s]));
+      state.procedures = new Map(procedures.map(p => [p.id, p]));
+    } else {
+      parsed.surgeons.forEach(s => state.surgeons.set(s.id, s));
+      parsed.procedures.forEach(p => state.procedures.set(p.id, p));
+    }
+    box.hidden = true;
+    refresh();
+    toast('Backup restored');
+  } catch (e) { toast('Couldn’t restore that backup.', true); }
+}
+
+/* ---------- Toast ---------- */
+let toastTimer = null;
+function toast(msg, isError) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('is-error', !!isError);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 4500 : 2200);
+}
+
+/* ---------- Offline support and updates ---------- */
+let wantReload = false;
+function applyUpdate() {
+  if (!state.updateReady) return;
+  wantReload = true;
+  state.updateReady.postMessage({ type: 'SKIP_WAITING' });
+}
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (location.protocol !== 'https:' && !local) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (wantReload) location.reload(); });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    const watch = w => {
+      if (!w) return;
+      w.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) { state.updateReady = w; refresh(); }
+      });
+    };
+    if (reg.waiting && navigator.serviceWorker.controller) { state.updateReady = reg.waiting; refresh(); }
+    reg.addEventListener('updatefound', () => watch(reg.installing));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => { /* works without offline support */ });
+}
+
+/* ---------- Start ---------- */
+function start() {
+  const fab = $('#fab');
+  put(fab, icon('plus'), 'Add surgeon');
+  fab.addEventListener('click', () => openSurgeonSheet(null));
+  window.addEventListener('scroll', updateBarScrolled, { passive: true });
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; refresh(); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; refresh(); });
+  history.replaceState({ depth: 0 }, '', location.href);
+  state.view = parseRoute();
+  mount();
+  boot();
+  setupServiceWorker();
+}
+start();
