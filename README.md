@@ -16,7 +16,8 @@ It gets its own icon, opens full screen, and works without signal.
 - **Surgeon:** name, specialty, hospital, dominant hand, side of the table, pace, how they communicate, glove size and brand, gown, room temperature, lighting, music, work style, time-out habits.
 - **Private to you:** temper face and personal tips. These never leave your phone.
 - **Procedure cards:** approach (open, laparoscopic, robotic…), robot or navigation, positioning, skin prep, dressings, trays, must-have instruments, items to hold, implants and vendor (company, system, sizes, rep, loaners, cement), equipment and settings (power, C-arm, tourniquet, Bovie, machines), sutures, medications, specimen handling, a count note, setup photos and notes.
-- **Standard cards:** common procedures come pre-filled as a starting point. Change only what the surgeon does differently, and always check against your hospital's own card.
+- **Standard cards:** 39 common procedures across every specialty (general, colorectal, bariatric, breast, joints, sports, fracture, hand, foot & ankle, spine, neuro, OB, GYN, urology, ENT, oral surgery, vascular, cardiac, thoracic, plastics, eye) come pre-filled as a starting point. Change only what the surgeon does differently, and always check against your hospital's own card.
+- **Smart suggestions:** each card works out its kind of surgery from the procedure name, the standard card it started from, the approach and the surgeon's specialty. Tap-to-add lists show only items that fit (tap **Show all** for everything), and the app warns when something from another kind of surgery is on the card, like knee implants on a lap chole.
 
 ## Where the cards are saved
 
@@ -32,7 +33,8 @@ Never put patient information in OR Ready.
 | `styles.css` | Colors, fonts and layout (light and dark) |
 | `app.js` | Screens, forms, search, backup |
 | `db.js` | Saving to the phone (IndexedDB) |
-| `catalog.js` | Built-in lists: vendors, trays, instruments, standard cards |
+| `catalog.js` | Built-in lists: vendors, trays, instruments, standard cards, each tagged by kind of surgery |
+| `smart.js` | Smart suggestions: what kind of surgery a card is, what fits, what looks out of place |
 | `sw.js` | Offline support. Bump `VERSION` after every change |
 | `manifest.webmanifest` | App name and icons for the home screen |
 

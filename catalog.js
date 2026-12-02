@@ -1,11 +1,84 @@
 // OR Ready catalog: built-in lists so nurses can tap instead of type.
-// Everything here is a suggestion. Any field still accepts free text.
+// Every item carries tags for the kinds of surgery it belongs to, so a card
+// only suggests what fits it ("any" fits every case). Free text is always allowed.
+//
+// Kinds of surgery (tags):
+//   gen general · lap laparoscopic/robotic abdomen and pelvis · ortho orthopedics
+//   joint joint replacement · scope arthroscopy · trauma fracture care · hand · foot foot & ankle
+//   spine · neuro neurosurgery · ob obstetrics · gyn gynecology · obgyn either of those
+//   uro urology · ent ENT, head & neck, oral surgery · vasc vascular · cardio cardiac
+//   thoracic · chest cardiac or thoracic · plastics · eye ophthalmology
+
+const tagged = pairs => pairs.map(([label, tags]) => ({ label, tags: tags.split(' ') }));
 
 export const SPECIALTIES = [
-  'General Surgery', 'Orthopedics', 'OB/GYN', 'Urology', 'ENT', 'Neurosurgery', 'Spine',
-  'Cardiothoracic', 'Vascular', 'Plastics', 'Colorectal', 'Bariatric', 'Breast',
-  'Surgical Oncology', 'Ophthalmology', 'Podiatry', 'Pediatric Surgery', 'Trauma',
-  'Oral & Maxillofacial', 'Transplant',
+  'General Surgery', 'Colorectal', 'Bariatric', 'Breast', 'Surgical Oncology', 'Trauma', 'Pediatric Surgery', 'Transplant',
+  'Orthopedics', 'Joint Replacement', 'Sports Medicine', 'Hand', 'Foot & Ankle', 'Podiatry', 'Spine', 'Neurosurgery',
+  'OB/GYN', 'Gynecologic Oncology', 'Urology', 'ENT', 'Oral & Maxillofacial', 'Vascular', 'Cardiac', 'Thoracic',
+  'Cardiothoracic', 'Plastics', 'Ophthalmology',
+];
+
+// Which tags a surgeon's specialty points to (first match wins).
+export const SPECIALTY_DOMAINS = [
+  [/hand/, ['hand', 'plastics']],
+  [/foot|ankle|podiat/, ['foot']],
+  [/sports/, ['scope', 'joint']],
+  [/joint|arthroplast/, ['joint']],
+  [/ortho/, ['ortho']],
+  [/spine/, ['spine']],
+  [/neuro/, ['neuro']],
+  [/obstet|^ob\b|ob\/gyn|obgyn|ob-gyn/, ['obgyn', 'lap']],
+  [/gyn/, ['gyn', 'lap']],
+  [/urolog|^uro\b/, ['uro', 'lap']],
+  [/\bent\b|otolaryng|head and neck|head & neck|ear, nose/, ['ent']],
+  [/oral|maxillofacial|omfs|dental/, ['ent']],
+  [/cardiothoracic|cardiac|heart/, ['cardio', 'thoracic', 'vasc']],
+  [/thoracic/, ['thoracic']],
+  [/vascular/, ['vasc']],
+  [/plastic|reconstruct|cosmetic/, ['plastics', 'hand']],
+  [/ophthalm|\beye\b|retina|cornea/, ['eye']],
+  [/breast/, ['gen', 'plastics']],
+  [/transplant/, ['gen', 'vasc', 'lap']],
+  [/trauma/, ['gen', 'trauma']],
+  [/general|colorectal|bariatric|oncolog|pediatric|acute care|hepato|\bhpb\b|minimally invasive|foregut/, ['gen', 'lap']],
+];
+
+// Umbrella tags include their children; children also count for their umbrella.
+export const FAMILY = { ortho: ['joint', 'scope', 'trauma', 'hand', 'foot'], obgyn: ['ob', 'gyn'], neuro: ['spine'], chest: ['cardio', 'thoracic'] };
+export const PARENT = { joint: 'ortho', scope: 'ortho', trauma: 'ortho', hand: 'ortho', foot: 'ortho', ob: 'obgyn', gyn: 'obgyn', cardio: 'chest', thoracic: 'chest' };
+
+export const DOMAIN_LABELS = {
+  gen: 'general surgery', lap: 'laparoscopic & robotic', ortho: 'orthopedics', joint: 'joint replacement', scope: 'arthroscopy',
+  trauma: 'fracture care', hand: 'hand', foot: 'foot & ankle', spine: 'spine', neuro: 'neurosurgery',
+  ob: 'obstetrics', gyn: 'gynecology', obgyn: 'OB/GYN', uro: 'urology', ent: 'ENT and oral surgery',
+  vasc: 'vascular', cardio: 'cardiac', thoracic: 'thoracic', chest: 'cardiac and thoracic', plastics: 'plastics', eye: 'eye surgery',
+};
+
+// Words that point to a kind of surgery, used for procedure names and typed-in items.
+export const KEYWORDS = [
+  [/arthroplast|knee replacement|hip replacement|shoulder replacement|joint replacement|\btka\b|\btha\b|\btsa\b|unicompartmental|acetabul|femoral (component|stem)|tibial (tray|component|insert)|poly(ethylene)? insert|broach|\bmako\b|\bvelys\b|\bcori\b/, 'joint'],
+  [/arthroscop|meniscectom|rotator cuff|\bacl\b|labral|labrum|subacromial/, 'scope'],
+  [/\borif\b|fracture|intramedullary|\bnails?\b|\bnailing\b|fragment set|k-?wires?|syndesmo|external fixat/, 'trauma'],
+  [/carpal tunnel|trigger finger|de quervain|dupuytren|\bwrist\b|\bfingers?\b/, 'hand'],
+  [/bunion|hallux|hammertoe|\bfoot\b|\btoes?\b|\bankle\b|achilles|calcane|metatars/, 'foot'],
+  [/\bknee\b|\bhip\b|\bshoulder\b|\belbow\b|\bortho/, 'ortho'],
+  [/laparoscop|\blap\b|trocar|veress|insufflat|hasson|da vinci|\bhugo\b/, 'lap'],
+  [/cholecyst|\bchole\b|appendec|\bappy\b|hernia|colectom|\bbowel\b|laparotom|gastrectom|gallbladder|ileostom|colostom|whipple|mastectom|lumpectom|sentinel|\bsleeve\b|gastric bypass|fundoplicat|splenectom|hemorrhoid|fistulotom|pilonidal/, 'gen'],
+  [/c-?section|cesarean|caesarean|placenta|cord clamps?|cord blood|bladder blade|bulb syringe|cerclage/, 'ob'],
+  [/hysterectom|hysteroscop|myomectom|\bd&c\b|dilation and curettage|salping|oophor|ovar|colpotomy|tenaculum|endometri|\bleep\b|cone biopsy/, 'gyn'],
+  [/\buter(us|ine)\b|vagina|cervix|pelvic floor/, 'obgyn'],
+  [/cystoscop|\bcysto\b|ureter|\bturp\b|\bturbt\b|prostat|nephrect|lithotrip|stone basket|resectoscop|vasectom|orchi|circumcis|hydrocele/, 'uro'],
+  [/tonsil|adenoid|thyroid|parathyroid|sinus|\bfess\b|septoplast|tympan|myringotom|ear tubes?|laryng|trache|mouth gag|parotid|\bmolars?\b|mandib|maxill|orthognath|dental|throat pack/, 'ent'],
+  [/lumbar|laminectom|discectom|\bacdf\b|anterior cervical|cervical (spine|fusion|disc)|kyphoplast|pedicle|\bspine\b|spinal|vertebr|\bfusion\b|mazor|excelsius/, 'spine'],
+  [/kerrison|mayfield|\bdural?\b/, 'spine neuro'],
+  [/craniotom|\bcranial\b|ventriculo|burr hole|\bcusa\b/, 'neuro'],
+  [/fistula|endarterectom|carotid|aneurysm|\bvascular\b|thrombectom|\bavf\b|fem-?pop|embolectom|\bevar\b/, 'vasc'],
+  [/bulldog/, 'vasc cardio'],
+  [/\bcabg\b|coronary artery bypass|sternotom|sternal|valve (replacement|repair)|cardiopulmonary bypass|perfusion/, 'cardio'],
+  [/\bvats\b|lobectom|thoracoscop|thoracotom|wedge resection|decorticat|esophagectom|bronchoscop|mediastin/, 'thoracic'],
+  [/chest tubes?|pleur-?evac|pleural/, 'chest'],
+  [/cataract|vitrectom|phaco|ophthalm|\biol\b|intraocular|\bretina|cornea|strabismus/, 'eye'],
+  [/abdominoplast|blepharoplast|rhinoplast|breast (reduction|augmentation|reconstruction|implant)|\bflap\b|skin graft|skin lesion|scar revision|liposuction|tissue expander/, 'plastics'],
 ];
 
 export const APPROACHES = [
@@ -14,81 +87,158 @@ export const APPROACHES = [
   ['robotic', 'Robotic-assisted'],
   ['arthroscopic', 'Arthroscopic'],
   ['endoscopic', 'Endoscopic'],
+  ['thoracoscopic', 'Thoracoscopic (VATS)'],
   ['percutaneous', 'Percutaneous'],
 ];
 
-export const ROBOTS = [
-  'da Vinci Xi', 'da Vinci 5', 'da Vinci SP', 'Hugo (Medtronic)',
-  'Mako (Stryker)', 'ROSA (Zimmer Biomet)', 'VELYS (DePuy Synthes)', 'CORI (Smith+Nephew)',
-  'Mazor (Medtronic)', 'ExcelsiusGPS (Globus)', 'StealthStation navigation',
-];
+export const ROBOTS = tagged([
+  ['da Vinci Xi', 'lap'], ['da Vinci 5', 'lap'], ['da Vinci SP', 'lap'], ['Hugo (Medtronic)', 'lap'], ['Ion (Intuitive)', 'thoracic'],
+  ['Mako (Stryker)', 'joint'], ['ROSA (Zimmer Biomet)', 'joint neuro spine'], ['VELYS (DePuy Synthes)', 'joint'], ['CORI (Smith+Nephew)', 'joint'],
+  ['Mazor (Medtronic)', 'spine'], ['ExcelsiusGPS (Globus)', 'spine'], ['StealthStation navigation', 'spine neuro ent'],
+]);
 
-// Implant and device companies, with a few well-known systems for each.
+// Implant and device companies, with well-known systems.
+const vendor = (name, tags, systems) => ({ label: name, name, tags: tags.split(' '), systems: tagged(systems) });
 export const VENDORS = [
-  { name: 'Stryker', systems: ['Triathlon knee', 'Mako', 'Accolade II hip stem', 'Insignia hip stem', 'Exeter hip stem', 'Trident II cup', 'Tornier Perform shoulder', 'Gamma3 nail', 'T2 nails'] },
-  { name: 'Zimmer Biomet', systems: ['Persona knee', 'NexGen knee', 'Vanguard knee', 'Oxford partial knee', 'Taperloc hip stem', 'Avenir hip stem', 'G7 cup', 'Comprehensive shoulder', 'Identity shoulder', 'ROSA'] },
-  { name: 'DePuy Synthes', systems: ['Attune knee', 'Sigma knee', 'Corail hip stem', 'Actis hip stem', 'Pinnacle cup', 'Global Unite shoulder', 'TFNA nail', 'LCP plates', 'VELYS'] },
-  { name: 'Smith+Nephew', systems: ['Journey II knee', 'Legion knee', 'Anthology hip stem', 'POLAR3 hip', 'R3 cup', 'Trigen nails', 'Evos plates', 'CORI'] },
-  { name: 'Arthrex', systems: ['Univers shoulder', 'SwiveLock anchors', 'FiberWire', 'TightRope'] },
-  { name: 'Exactech', systems: ['Equinoxe shoulder', 'Truliant knee'] },
-  { name: 'Enovis', systems: ['AltiVate shoulder', 'EMPOWR knee'] },
-  { name: 'Medtronic', systems: ['CD Horizon spine', 'Mazor', 'StealthStation', 'Hugo'] },
-  { name: 'Globus Medical', systems: ['CREO pedicle screws', 'ExcelsiusGPS'] },
-  { name: 'Intuitive', systems: ['da Vinci Xi', 'da Vinci 5', 'da Vinci SP'] },
+  vendor('Stryker', 'ortho spine lap ent', [['Triathlon knee', 'joint'], ['Mako', 'joint'], ['Accolade II hip stem', 'joint'], ['Insignia hip stem', 'joint'], ['Exeter hip stem', 'joint'], ['Trident II cup', 'joint'], ['Tornier Perform shoulder', 'joint'], ['Gamma3 nail', 'trauma'], ['T2 nails', 'trauma'], ['1788 camera system', 'lap scope']]),
+  vendor('Zimmer Biomet', 'ortho spine neuro', [['Persona knee', 'joint'], ['NexGen knee', 'joint'], ['Vanguard knee', 'joint'], ['Oxford partial knee', 'joint'], ['Taperloc hip stem', 'joint'], ['Avenir hip stem', 'joint'], ['G7 cup', 'joint'], ['Comprehensive shoulder', 'joint'], ['Identity shoulder', 'joint'], ['Affixus hip nail', 'trauma'], ['ROSA', 'joint neuro spine']]),
+  vendor('DePuy Synthes', 'ortho spine neuro', [['Attune knee', 'joint'], ['Sigma knee', 'joint'], ['Corail hip stem', 'joint'], ['Actis hip stem', 'joint'], ['Pinnacle cup', 'joint'], ['Global Unite shoulder', 'joint'], ['TFNA nail', 'trauma'], ['LCP plates', 'trauma foot hand'], ['VELYS', 'joint']]),
+  vendor('Smith+Nephew', 'ortho', [['Journey II knee', 'joint'], ['Legion knee', 'joint'], ['Anthology hip stem', 'joint'], ['POLAR3 hip', 'joint'], ['R3 cup', 'joint'], ['InterTAN nail', 'trauma'], ['Trigen nails', 'trauma'], ['Evos plates', 'trauma'], ['CORI', 'joint']]),
+  vendor('Arthrex', 'ortho', [['Univers shoulder', 'joint'], ['SwiveLock anchors', 'scope'], ['FiberWire', 'ortho'], ['TightRope', 'scope trauma foot'], ['Synergy tower', 'scope']]),
+  vendor('Exactech', 'ortho', [['Equinoxe shoulder', 'joint'], ['Truliant knee', 'joint']]),
+  vendor('Enovis', 'ortho', [['AltiVate shoulder', 'joint'], ['EMPOWR knee', 'joint']]),
+  vendor('Globus Medical', 'spine trauma', [['CREO pedicle screws', 'spine'], ['ExcelsiusGPS', 'spine']]),
+  vendor('Medtronic', 'gen lap spine neuro ent vasc cardio gyn uro thoracic', [['LigaSure', 'gen lap gyn uro ent thoracic'], ['Signia stapler', 'gen lap thoracic'], ['Endo GIA', 'gen lap thoracic'], ['ProGrip mesh', 'gen'], ['CD Horizon spine', 'spine'], ['Mazor', 'spine'], ['StealthStation', 'spine neuro ent'], ['Hugo', 'lap'], ['Midas Rex drill', 'spine neuro']]),
+  vendor('Intuitive', 'lap thoracic', [['da Vinci Xi', 'lap'], ['da Vinci 5', 'lap'], ['da Vinci SP', 'lap'], ['SureForm stapler', 'lap'], ['Ion', 'thoracic']]),
+  vendor('Ethicon', 'gen lap gyn ob uro thoracic', [['Harmonic', 'gen lap gyn ent'], ['Enseal', 'gen lap gyn'], ['Echelon stapler', 'gen lap thoracic'], ['Surgicel', 'any']]),
+  vendor('BD (Bard)', 'gen uro vasc', [['3DMax mesh', 'gen lap'], ['Ventralex patch', 'gen']]),
+  vendor('Teleflex', 'gen lap uro', [['Hem-o-lok clips', 'gen lap uro']]),
+  vendor('Olympus', 'lap uro gyn ent thoracic', [['Visera Elite tower', 'lap uro gyn'], ['Thunderbeat', 'gen lap gyn uro']]),
+  vendor('Karl Storz', 'lap uro gyn ent scope', [['IMAGE1 S tower', 'lap uro gyn ent']]),
+  vendor('Boston Scientific', 'uro', [['LithoVue ureteroscope', 'uro']]),
+  vendor('W. L. Gore', 'vasc gen', [['GORE-TEX vascular graft', 'vasc'], ['Viabahn stent graft', 'vasc']]),
+  vendor('Edwards Lifesciences', 'cardio', [['PERIMOUNT valves', 'cardio']]),
+  vendor('Integra', 'neuro spine', [['DuraGen', 'neuro spine'], ['CUSA', 'neuro']]),
+  vendor('KLS Martin', 'ent', [['Maxillofacial plates and screws', 'ent']]),
+  vendor('Mentor', 'plastics', [['Breast implants', 'plastics']]),
+  vendor('Allergan', 'plastics', [['Natrelle breast implants', 'plastics']]),
+  vendor('Alcon', 'eye', [['Centurion phaco', 'eye'], ['AcrySof IOL', 'eye']]),
+  vendor('Johnson & Johnson Vision', 'eye', [['Tecnis IOL', 'eye']]),
+  vendor('Bausch + Lomb', 'eye', [['enVista IOL', 'eye']]),
 ];
 
-export const CEMENTS = ['Simplex P', 'Simplex P with Tobramycin', 'Palacos R', 'Palacos R+G', 'SmartSet GHV'];
+export const CEMENTS = tagged([['Simplex P', 'joint'], ['Simplex P with Tobramycin', 'joint'], ['Palacos R', 'joint'], ['Palacos R+G', 'joint'], ['SmartSet GHV', 'joint']]);
 
-export const POWER = ['Stryker System 8', 'DePuy Synthes Colibri', 'ConMed Hall', 'Stryker CORE', 'Medtronic Midas Rex'];
+export const POWER = tagged([
+  ['Stryker System 8', 'ortho'], ['DePuy Synthes Colibri', 'ortho'], ['ConMed Hall', 'ortho'],
+  ['Stryker CORE', 'spine neuro ent'], ['Medtronic Midas Rex', 'spine neuro'], ['Sternal saw', 'cardio'],
+]);
 
-export const TRAYS = [
-  'Major laparotomy tray', 'Minor tray', 'Laparoscopy tray', 'Hernia tray', 'Robotic instrument tray',
-  'Basic ortho tray', 'Total joint basic tray', 'Small fragment set', 'Large fragment set',
-  'Arthroscopy tray', 'Hand tray', 'Foot & ankle tray', 'C-section tray', 'Hysterectomy tray',
-  'D&C tray', 'Hysteroscopy set', 'Cysto tray', 'Tonsil tray', 'Thyroid tray', 'Vascular tray',
-  'Laminectomy tray', 'Kerrison set', 'Anterior cervical tray', 'Craniotomy tray', 'Plastics tray', 'Breast tray',
-];
+// Fields that only make sense for some kinds of surgery.
+export const FIELD_TAGS = {
+  cement: ['joint', 'spine', 'trauma'],
+  tourniquet: ['ortho', 'hand', 'plastics', 'vasc'],
+};
 
-export const POSITIONS = [
-  'Supine', 'Prone', 'Lateral, left side down', 'Lateral, right side down', 'Lithotomy', 'Beach chair',
-  'Trendelenburg', 'Reverse Trendelenburg', 'Arms out', 'Arms tucked', 'Shoulder roll', 'Jackknife', 'Fracture table',
-];
+export const TRAYS = tagged([
+  ['Laparoscopy tray', 'lap'], ['Robotic instrument tray', 'lap'], ['Major laparotomy tray', 'gen gyn uro vasc ob'], ['Minor tray', 'any'],
+  ['Hernia tray', 'gen'], ['Bowel instruments', 'gen'], ['Bariatric (long) instruments', 'gen lap'], ['Breast tray', 'gen plastics'],
+  ['Thyroid tray', 'ent gen'], ['Basic ortho tray', 'ortho'], ['Total joint basic tray', 'joint'],
+  ['Knee implant instrument sets (vendor)', 'joint'], ['Hip implant instrument sets (vendor)', 'joint'], ['Shoulder implant instrument sets (vendor)', 'joint'],
+  ['Arthroscopy tray', 'scope'], ['ACL instrument set (vendor)', 'scope'], ['Small fragment set', 'trauma foot hand'],
+  ['Large fragment set', 'trauma'], ['Mini fragment set', 'foot hand trauma'], ['Nail instrument set (vendor)', 'trauma'],
+  ['Hand tray', 'hand plastics'], ['Foot & ankle tray', 'foot'], ['Laminectomy tray', 'spine'], ['Kerrison set', 'spine neuro'],
+  ['Pedicle screw set (vendor)', 'spine'], ['Anterior cervical tray', 'spine'], ['Cage and plate sets (vendor)', 'spine'],
+  ['Craniotomy tray', 'neuro'], ['Micro instruments', 'neuro spine plastics hand vasc eye'], ['C-section tray', 'ob'],
+  ['Hysterectomy tray', 'gyn ob'], ['D&C tray', 'gyn ob'], ['Hysteroscopy set', 'gyn'], ['Cysto tray', 'uro gyn'],
+  ['Resectoscope set', 'uro gyn'], ['Tonsil tray', 'ent'], ['Sinus instruments', 'ent'], ['Ear tray', 'ent'],
+  ['Oral surgery tray', 'ent'], ['Vascular tray', 'vasc gen cardio'], ['Cardiac tray', 'cardio'], ['Coronary instruments', 'cardio'],
+  ['Thoracic tray', 'thoracic'], ['VATS instruments', 'thoracic'], ['Plastics tray', 'plastics'], ['Cataract tray', 'eye'], ['Eye tray', 'eye'],
+]);
 
-export const PREPS = ['ChloraPrep', 'DuraPrep', 'Betadine', 'Hibiclens'];
+export const POSITIONS = tagged([
+  ['Supine', 'any'], ['Prone', 'any'], ['Lateral, left side down', 'any'], ['Lateral, right side down', 'any'],
+  ['Lithotomy', 'gyn ob uro gen'], ['Beach chair', 'ortho'], ['Trendelenburg', 'lap gen gyn uro'], ['Reverse Trendelenburg', 'lap gen ent'],
+  ['Arms out', 'any'], ['Arms tucked', 'any'], ['Shoulder roll', 'ent spine gen vasc'], ['Head turned', 'ent vasc'],
+  ['Jackknife', 'gen'], ['Fracture table', 'trauma joint'], ['Mayfield pins', 'neuro spine'], ['Bed turned', 'any'],
+  ['Hand table', 'hand plastics vasc'], ['Bump under the hip', 'ortho'], ['Leg holder', 'ortho'],
+]);
 
-export const DRESSINGS = [
-  'Dermabond', 'Steri-Strips', 'Tegaderm', 'Telfa', '4x4s', 'ABD pad', 'Xeroform', 'Aquacel',
-  'Prineo', 'Mepilex', 'Kerlix', 'Ace wrap', 'Sling', 'Splint',
-];
+export const PREPS = tagged([['ChloraPrep', 'any'], ['DuraPrep', 'any'], ['Betadine', 'any'], ['Hibiclens', 'any'], ['Betadine 5% ophthalmic', 'eye']]);
 
-export const INSTRUMENTS = [
-  '#10 blade', '#15 blade', '#11 blade', 'Metzenbaum scissors', 'Mayo scissors', 'Kelly clamps',
-  'Kocher clamps', 'Allis clamps', 'Babcock', 'Right angle', 'DeBakey forceps', 'Adson forceps',
-  'Army-Navy retractors', 'Richardson retractors', 'Deaver retractor', 'Weitlaner', 'Gelpi',
-  'Balfour', 'Bookwalter', 'Yankauer suction', 'Poole suction', 'Frazier suction', 'Bovie pencil',
-  'LigaSure', 'Harmonic', 'Needle driver', 'Clip applier', 'Endoscopic stapler',
-];
+export const DRESSINGS = tagged([
+  ['Dermabond', 'any'], ['Steri-Strips', 'any'], ['Tegaderm', 'any'], ['Telfa', 'any'], ['4x4s', 'any'], ['ABD pad', 'any'],
+  ['Xeroform', 'any'], ['Aquacel', 'any'], ['Prineo', 'any'], ['Mepilex', 'any'], ['Kerlix', 'any'], ['Negative-pressure dressing', 'any'],
+  ['Ace wrap', 'ortho hand plastics vasc'], ['Coban', 'hand plastics'], ['Webril', 'ortho'], ['Sling', 'ortho'], ['Splint', 'ortho hand'],
+  ['Knee brace', 'scope joint'], ['Post-op shoe', 'foot'], ['Surgical bra', 'gen plastics'], ['Eye shield', 'eye'], ['Head wrap', 'neuro'],
+]);
 
-export const HOLD = [
-  'Open conversion tray', 'Vascular tray', 'Extra stapler loads', 'Hemostatic agents (Surgicel, Floseal)',
-  'Vessel loops', 'Cell saver', 'Extra laps', 'Revision instruments',
-];
+export const INSTRUMENTS = tagged([
+  ['#10 blade', 'any'], ['#15 blade', 'any'], ['#11 blade', 'any'], ['Metzenbaum scissors', 'any'], ['Mayo scissors', 'any'],
+  ['Iris scissors', 'plastics eye hand ent'], ['Tenotomy scissors', 'hand plastics eye ent'], ['Kelly clamps', 'any'],
+  ['Kocher clamps', 'gen ob gyn ortho'], ['Allis clamps', 'gen ob gyn ent'], ['Babcock', 'gen gyn ob'], ['Right angle', 'gen vasc thoracic uro'],
+  ['Mosquito clamps', 'any'], ['DeBakey forceps', 'any'], ['Adson forceps', 'any'], ['Skin hooks', 'plastics hand ent gen'],
+  ['Army-Navy retractors', 'any'], ['Senn retractors', 'hand foot plastics'], ['Richardson retractors', 'gen gyn ob uro'],
+  ['Deaver retractor', 'gen gyn'], ['Weitlaner', 'any'], ['Gelpi', 'ortho spine gen'], ['Balfour', 'gen gyn uro'],
+  ['Bookwalter', 'gen gyn uro vasc'], ['Hohmann retractors', 'ortho'], ['Yankauer suction', 'any'], ['Poole suction', 'gen gyn ob uro vasc'],
+  ['Frazier suction', 'ent spine neuro plastics hand'], ['Bovie pencil', 'any'], ['Bipolar', 'any'],
+  ['LigaSure', 'gen lap gyn uro ent thoracic'], ['Harmonic', 'gen lap gyn ent'], ['Needle driver', 'any'], ['Ring forceps', 'any'],
+  ['30° laparoscope', 'lap'], ['Trocars', 'lap'], ['Veress needle', 'lap'], ['Maryland dissector', 'lap'], ['Atraumatic graspers', 'lap'],
+  ['Clip applier', 'lap gen'], ['Endoscopic stapler', 'lap gen thoracic'], ['Suction irrigator', 'lap'], ['Specimen retrieval bag', 'lap thoracic'],
+  ['Wound protector', 'gen lap'], ['Liver retractor (Nathanson)', 'gen lap'], ['Calibration bougie', 'gen lap'], ['Uterine manipulator', 'gyn lap'],
+  ['Bladder blade', 'ob'], ['Bulb syringe', 'ob'], ['Cord clamps', 'ob'], ['Speculum', 'gyn'], ['Tenaculum', 'gyn'],
+  ['Dilators', 'gyn uro'], ['Curettes', 'gyn spine ortho ent'], ['Cystoscope', 'uro gyn'], ['Ureteroscope', 'uro'],
+  ['Guidewire', 'uro vasc'], ['Stone basket', 'uro'], ['Ureteral stent', 'uro'], ['Resectoscope', 'uro gyn'],
+  ['Sagittal saw', 'ortho'], ['Drill', 'ortho spine neuro'], ['Pulse lavage', 'ortho'], ['K-wires', 'trauma hand foot'],
+  ['Reduction clamps', 'trauma foot hand'], ['Cobb elevator', 'ortho spine'], ['Freer elevator', 'ortho hand foot ent spine plastics'],
+  ['Mallet', 'ortho spine'], ['30° arthroscope', 'scope'], ['Shaver', 'scope'], ['Arthroscopic probe', 'scope'], ['Suture passer', 'scope'],
+  ['Kerrison rongeurs', 'spine neuro'], ['Pituitary rongeurs', 'spine'], ['Leksell rongeur', 'spine ortho neuro'],
+  ['Penfield dissectors', 'spine neuro'], ['Cottonoids', 'spine neuro'], ['Mayfield head holder', 'neuro spine'], ['Craniotome', 'neuro'],
+  ['Mouth gag', 'ent'], ['Nerve stimulator probe', 'ent gen spine'], ['Sinus endoscopes', 'ent'], ['Microdebrider', 'ent'],
+  ['Ear speculum', 'ent'], ['Mouth prop', 'ent'], ['Periosteal elevator', 'ent ortho spine'], ['Extraction forceps', 'ent'],
+  ['Vascular clamps', 'vasc cardio'], ['Bulldog clamps', 'vasc cardio'], ['Potts scissors', 'vasc cardio'], ['Vessel loops', 'vasc gen'],
+  ['Sternal saw', 'cardio'], ['Sternal retractor', 'cardio'], ['Rib spreader', 'chest'], ['Thoracoscope', 'thoracic'], ['Chest tube', 'chest'],
+  ['Lid speculum', 'eye'], ['Phaco handpiece', 'eye'], ['Lens injector', 'eye'], ['Viscoelastic', 'eye'],
+  ['Gamma probe', 'gen'], ['Marking pen and ruler', 'plastics gen'],
+]);
 
-export const SUTURES = [
-  '0 Vicryl', '2-0 Vicryl', '3-0 Vicryl', '4-0 Monocryl', '0 PDS', '1 PDS loop', '2-0 Prolene',
-  '3-0 Prolene', '2-0 Silk ties', '3-0 Silk ties', '0 Ethibond', '3-0 Nylon', '4-0 Nylon', 'Stratafix', 'Staples',
-];
+export const HOLD = tagged([
+  ['Open conversion tray', 'lap'], ['Cholangiogram catheter and contrast', 'gen lap'], ['Extra stapler loads', 'gen lap thoracic'],
+  ['Vascular tray', 'gen vasc uro gyn'], ['Hemostatic agents (Surgicel, Floseal)', 'any'], ['Vessel loops', 'gen vasc'],
+  ['Cell saver', 'joint spine vasc cardio ob gen'], ['Extra laps', 'gen ob gyn'], ['Revision instruments', 'joint'], ['Extra trial sizes', 'joint'],
+  ['Bone cement and mixing system', 'joint trauma spine'], ['Large fragment set', 'trauma'], ['Syndesmosis fixation (for example TightRope)', 'trauma foot'],
+  ['70° arthroscope', 'scope'], ['Allograft', 'scope spine joint'], ['Dural repair supplies', 'spine neuro'], ['Dural graft (for example DuraGen)', 'neuro spine'],
+  ['Tracheostomy tray', 'ent'], ['Throat pack', 'ent'], ['Carotid shunt', 'vasc'], ['Patch (bovine pericardium or synthetic)', 'vasc'],
+  ['Thoracotomy tray', 'thoracic'], ['Pacing wires', 'cardio'], ['Hysterectomy tray', 'ob gyn'], ['Specimen containment bag', 'gyn lap'], ['Leak test supplies', 'gen lap'],
+]);
 
-export const MEDS = [
-  'Bupivacaine 0.25% with epi', 'Bupivacaine 0.5% plain', 'Lidocaine 1% plain', 'Lidocaine 1% with epi',
-  'Exparel', 'Heparinized saline', 'Thrombin', 'Tranexamic acid (TXA)', 'Antibiotic irrigation',
-];
+export const SUTURES = tagged([
+  ['0 Vicryl', 'any'], ['2-0 Vicryl', 'any'], ['3-0 Vicryl', 'any'], ['4-0 Monocryl', 'any'], ['5-0 Monocryl', 'plastics hand ent'],
+  ['0 PDS', 'any'], ['1 PDS loop', 'gen ob gyn'], ['2-0 Prolene', 'gen vasc'], ['3-0 Prolene', 'gen vasc'], ['4-0 Prolene', 'vasc cardio'],
+  ['6-0 Prolene', 'vasc cardio'], ['7-0 Prolene', 'vasc cardio'], ['2-0 Silk ties', 'gen vasc thoracic cardio'], ['3-0 Silk ties', 'gen vasc thoracic cardio'],
+  ['0 Ethibond', 'ortho gen'], ['#2 FiberWire', 'ortho'], ['0 Chromic', 'ob gyn uro'], ['3-0 Chromic gut', 'ent ob gyn uro'],
+  ['5-0 Fast gut', 'plastics ent'], ['3-0 Nylon', 'any'], ['4-0 Nylon', 'any'], ['5-0 Nylon', 'plastics hand ent'], ['10-0 Nylon', 'eye'],
+  ['4-0 Nurolon', 'neuro spine'], ['Sternal wires', 'cardio'], ['Pledgets', 'cardio vasc'], ['Barbed suture', 'any'], ['Stratafix', 'any'], ['Staples', 'any'],
+]);
 
-export const MACHINES = [
-  'Laparoscopic tower and insufflator', 'Bair Hugger', 'Smoke evacuator', 'Cell saver', 'Holmium laser',
-  'Nerve monitor (NIM)', 'Microscope', 'Headlight', 'Loupes', 'Fluid warmer', 'SCDs',
-  'Arthroscopy pump and shaver', 'Doppler', 'Tourniquet machine',
-];
+export const MEDS = tagged([
+  ['Bupivacaine 0.25% with epi', 'any'], ['Bupivacaine 0.25% plain', 'any'], ['Bupivacaine 0.5% plain', 'any'], ['Lidocaine 1% plain', 'any'],
+  ['Lidocaine 1% with epi', 'any'], ['Lidocaine 2% with epi', 'ent plastics'], ['Exparel', 'any'], ['Heparinized saline', 'vasc cardio'],
+  ['Papaverine', 'vasc cardio'], ['Thrombin', 'any'], ['Tranexamic acid (TXA)', 'joint spine trauma'], ['Antibiotic irrigation', 'any'],
+  ['Isosulfan blue', 'gen'], ['Methylene blue', 'gen gyn uro'], ['Oxymetazoline (Afrin) pledgets', 'ent'], ['Dilating drops', 'eye'],
+  ['Periarticular injection', 'joint'], ['Epinephrine in the irrigation', 'scope'],
+]);
+
+export const MACHINES = tagged([
+  ['Laparoscopic tower and insufflator', 'lap'], ['Robot and vision cart', 'lap'], ['Bair Hugger', 'any'], ['Smoke evacuator', 'any'],
+  ['SCDs', 'any'], ['Fluid warmer', 'any'], ['Headlight', 'any'], ['Loupes', 'any'], ['Cell saver', 'joint spine vasc cardio ob gen'],
+  ['Holmium laser', 'uro'], ['Cysto tower', 'uro gyn'], ['Fluid management system', 'gyn uro'], ['Nerve monitor (NIM)', 'ent gen'],
+  ['Neuromonitoring', 'spine neuro vasc ent'], ['Navigation', 'spine neuro ent joint'], ['Microscope', 'spine neuro ent hand plastics eye vasc'],
+  ['Ultrasonic aspirator (CUSA)', 'neuro gen'], ['Arthroscopy pump and shaver', 'scope'], ['Tourniquet machine', 'ortho hand plastics'],
+  ['Mini C-arm', 'hand foot'], ['Fracture table', 'trauma joint'], ['Doppler', 'vasc plastics'], ['Endoscopy tower', 'ent thoracic uro gyn'],
+  ['Gamma probe', 'gen'], ['Specimen radiograph', 'gen'], ['Cardiopulmonary bypass (perfusion)', 'cardio'], ['Defibrillator', 'chest'],
+  ['Chest drainage (Pleur-evac)', 'chest'], ['Phaco machine', 'eye'], ['CO2 laser', 'ent gyn'],
+]);
 
 export const SPECIMEN_HANDLING = [
   ['dry', 'Dry'], ['formalin', 'Formalin'], ['fresh', 'Fresh to pathology'], ['frozen', 'Frozen section'], ['culture', 'Culture'],
@@ -96,15 +246,16 @@ export const SPECIMEN_HANDLING = [
 
 export const CARM = [['no', 'Not needed'], ['yes', 'Needed'], ['hold', 'On call']];
 export const CARM_SIDE = [['left', 'Patient’s left'], ['right', 'Patient’s right']];
-export const TOURNIQUET = [['thigh', 'Thigh'], ['upper-arm', 'Upper arm'], ['forearm', 'Forearm'], ['calf', 'Calf']];
+export const TOURNIQUET = [['thigh', 'Thigh'], ['calf', 'Calf'], ['ankle', 'Ankle'], ['upper-arm', 'Upper arm'], ['forearm', 'Forearm']];
 export const REP_IN_ROOM = [['required', 'Must be in the room'], ['optional', 'Nice to have'], ['no', 'Not needed']];
 
-// Standard starting points for common procedures. A nurse picks one, then changes
-// only what this surgeon does differently. Hospitals differ, so the app always
-// labels these as starting points to check against the hospital's own card.
+// Standard starting points for common procedures in every specialty. A nurse
+// picks one, then changes only what this surgeon does differently. Hospitals
+// differ, so the app labels these as starting points to check.
 export const STANDARD_CARDS = [
+  // General surgery
   {
-    id: 'lap-chole', specialty: 'General Surgery', name: 'Laparoscopic cholecystectomy', approach: 'lap',
+    id: 'lap-chole', specialty: 'General Surgery', domains: ['gen', 'lap'], name: 'Laparoscopic cholecystectomy', approach: 'lap',
     positioning: 'Supine, arms out, reverse Trendelenburg, right side up',
     prep: 'ChloraPrep', dressings: 'Dermabond',
     trays: ['Laparoscopy tray'],
@@ -117,7 +268,7 @@ export const STANDARD_CARDS = [
     specimen: 'Gallbladder', specimenHandling: ['formalin'],
   },
   {
-    id: 'lap-appy', specialty: 'General Surgery', name: 'Laparoscopic appendectomy', approach: 'lap',
+    id: 'lap-appy', specialty: 'General Surgery', domains: ['gen', 'lap'], name: 'Laparoscopic appendectomy', approach: 'lap',
     positioning: 'Supine, left arm tucked, Trendelenburg, left side down',
     prep: 'ChloraPrep', dressings: 'Dermabond',
     trays: ['Laparoscopy tray'],
@@ -130,7 +281,7 @@ export const STANDARD_CARDS = [
     specimen: 'Appendix', specimenHandling: ['formalin'],
   },
   {
-    id: 'open-inguinal-hernia', specialty: 'General Surgery', name: 'Open inguinal hernia repair with mesh', approach: 'open',
+    id: 'open-inguinal-hernia', specialty: 'General Surgery', domains: ['gen'], name: 'Open inguinal hernia repair with mesh', approach: 'open',
     positioning: 'Supine, arms out',
     prep: 'ChloraPrep', dressings: 'Dermabond',
     trays: ['Hernia tray'],
@@ -141,7 +292,7 @@ export const STANDARD_CARDS = [
     specimen: 'Hernia sac, only if excised', specimenHandling: ['formalin'],
   },
   {
-    id: 'ex-lap', specialty: 'General Surgery', name: 'Exploratory laparotomy', approach: 'open',
+    id: 'ex-lap', specialty: 'General Surgery', domains: ['gen'], name: 'Exploratory laparotomy', approach: 'open',
     positioning: 'Supine, arms out',
     prep: 'ChloraPrep, chest to thighs', dressings: '4x4s, ABD pad, tape',
     trays: ['Major laparotomy tray', 'Self-retaining retractor (Bookwalter or Balfour)'],
@@ -153,7 +304,46 @@ export const STANDARD_CARDS = [
     specimen: 'Depends on findings', specimenHandling: ['formalin'],
   },
   {
-    id: 'tka', specialty: 'Orthopedics', name: 'Total knee arthroplasty', approach: 'open',
+    id: 'lap-colectomy', specialty: 'Colorectal', domains: ['gen', 'lap'], name: 'Laparoscopic colectomy', approach: 'lap',
+    positioning: 'Lithotomy in Allen stirrups or supine, arms tucked, tilt as needed',
+    prep: 'ChloraPrep', dressings: 'Dermabond, island dressing on the extraction site',
+    trays: ['Laparoscopy tray', 'Bowel instruments'],
+    instruments: ['30° laparoscope', '5 mm and 12 mm trocars', 'Atraumatic bowel graspers', 'Vessel sealer (LigaSure)', 'Endoscopic stapler and loads', 'Circular stapler (left-sided cases)', 'Wound protector', 'Suction irrigator'],
+    hold: ['Open conversion tray', 'Extra stapler loads', 'Proctoscope for the leak test'],
+    sutures: ['0 PDS (fascia)', '3-0 Vicryl', '2-0 Silk ties', '4-0 Monocryl (skin)'],
+    machines: ['Laparoscopic tower and insufflator', 'Bair Hugger'],
+    cArm: 'no',
+    specimen: 'Colon segment', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'lap-sleeve', specialty: 'Bariatric', domains: ['gen', 'lap'], name: 'Laparoscopic sleeve gastrectomy', approach: 'lap',
+    positioning: 'Supine, arms out, footboard, steep reverse Trendelenburg',
+    prep: 'ChloraPrep', dressings: 'Dermabond',
+    trays: ['Laparoscopy tray', 'Bariatric (long) instruments'],
+    instruments: ['Liver retractor (Nathanson)', 'Long trocars', 'Vessel sealer or Harmonic', 'Endoscopic stapler, long, with buttress (per surgeon)', 'Calibration bougie (size per surgeon)', 'Suction irrigator', 'Specimen retrieval bag'],
+    hold: ['Leak test supplies', 'Extra stapler loads'],
+    sutures: ['0 Vicryl (fascia, large ports)', '4-0 Monocryl (skin)'],
+    machines: ['Laparoscopic tower and insufflator', 'SCDs'],
+    cArm: 'no',
+    specimen: 'Stomach (greater curvature)', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'lumpectomy-slnb', specialty: 'Breast', domains: ['gen'], name: 'Lumpectomy with sentinel lymph node biopsy', approach: 'open',
+    positioning: 'Supine, arm out on an arm board',
+    prep: 'ChloraPrep', dressings: 'Dermabond, fluffs, surgical bra',
+    trays: ['Breast tray'],
+    instruments: ['#15 blade', 'Skin hooks', 'Metzenbaum scissors', 'Army-Navy retractors', 'Bovie pencil', 'Gamma probe', 'Clip applier'],
+    hold: ['Margin orientation sutures or inks'],
+    sutures: ['3-0 Vicryl', '4-0 Monocryl (skin)'],
+    meds: ['Isosulfan blue (per surgeon)', 'Bupivacaine 0.25% plain'],
+    machines: ['Gamma probe', 'Specimen radiograph'],
+    cArm: 'no',
+    specimen: 'Breast tissue (oriented) and sentinel lymph nodes', specimenHandling: ['fresh'],
+    specimenNotes: 'Orient the specimen with sutures or ink as the surgeon directs',
+  },
+  // Orthopedics
+  {
+    id: 'tka', specialty: 'Orthopedics', domains: ['joint'], name: 'Total knee arthroplasty', approach: 'open',
     positioning: 'Supine, bump or leg holder, tourniquet on the thigh',
     prep: 'ChloraPrep or DuraPrep, toes to tourniquet', dressings: 'Aquacel, Ace wrap',
     trays: ['Total joint basic tray', 'Knee implant instrument sets (vendor)'],
@@ -168,7 +358,7 @@ export const STANDARD_CARDS = [
     specimen: 'Usually none',
   },
   {
-    id: 'tha', specialty: 'Orthopedics', name: 'Total hip arthroplasty', approach: 'open',
+    id: 'tha', specialty: 'Orthopedics', domains: ['joint'], name: 'Total hip arthroplasty', approach: 'open',
     positioning: 'Lateral decubitus with hip positioner (posterior approach), or supine on a traction table (anterior approach)',
     prep: 'ChloraPrep or DuraPrep', dressings: 'Aquacel',
     trays: ['Total joint basic tray', 'Hip implant instrument sets (vendor)'],
@@ -181,7 +371,20 @@ export const STANDARD_CARDS = [
     specimen: 'Femoral head, per hospital policy',
   },
   {
-    id: 'shoulder-scope', specialty: 'Orthopedics', name: 'Shoulder arthroscopy with rotator cuff repair', approach: 'arthroscopic',
+    id: 'reverse-shoulder', specialty: 'Orthopedics', domains: ['joint'], name: 'Reverse total shoulder arthroplasty', approach: 'open',
+    positioning: 'Beach chair with head holder',
+    prep: 'ChloraPrep or DuraPrep', dressings: 'Aquacel, sling',
+    trays: ['Total joint basic tray', 'Shoulder implant instrument sets (vendor)'],
+    instruments: ['Shoulder retractors (Fukuda, Darrach)', 'Sagittal saw', 'Drill', 'Pulse lavage'],
+    hold: ['Revision instruments', 'Bone cement and mixing system'],
+    sutures: ['#2 FiberWire or Ethibond (subscapularis)', '2-0 Vicryl', 'Staples or 3-0 Monocryl (skin)'],
+    meds: ['Tranexamic acid (TXA)'],
+    power: 'Power system and batteries',
+    cArm: 'no',
+    specimen: 'Humeral head, per hospital policy',
+  },
+  {
+    id: 'shoulder-scope', specialty: 'Orthopedics', domains: ['scope'], name: 'Shoulder arthroscopy with rotator cuff repair', approach: 'arthroscopic',
     positioning: 'Beach chair, or lateral decubitus with arm holder',
     prep: 'ChloraPrep', dressings: 'Xeroform, 4x4s, ABD pad, sling',
     trays: ['Arthroscopy tray'],
@@ -194,11 +397,11 @@ export const STANDARD_CARDS = [
     specimen: 'None',
   },
   {
-    id: 'knee-scope', specialty: 'Orthopedics', name: 'Knee arthroscopy with meniscectomy', approach: 'arthroscopic',
+    id: 'knee-scope', specialty: 'Orthopedics', domains: ['scope'], name: 'Knee arthroscopy with meniscectomy', approach: 'arthroscopic',
     positioning: 'Supine, leg holder or lateral post, tourniquet on the thigh',
     prep: 'ChloraPrep or DuraPrep', dressings: 'Xeroform, 4x4s, Webril, Ace wrap',
     trays: ['Arthroscopy tray'],
-    instruments: ['30° arthroscope', 'Arthroscopy pump', 'Shaver', 'Probe', 'Arthroscopic biters (basket punches)', 'Radiofrequency wand'],
+    instruments: ['30° arthroscope', 'Arthroscopy pump', 'Shaver', 'Arthroscopic probe', 'Arthroscopic biters (basket punches)', 'Radiofrequency wand'],
     sutures: ['3-0 Nylon (portals)'],
     meds: ['Bupivacaine 0.5% (per surgeon)'],
     machines: ['Arthroscopy pump and shaver', 'Tourniquet machine'],
@@ -206,7 +409,19 @@ export const STANDARD_CARDS = [
     specimen: 'None',
   },
   {
-    id: 'orif-ankle', specialty: 'Orthopedics', name: 'ORIF ankle fracture', approach: 'open',
+    id: 'acl', specialty: 'Sports Medicine', domains: ['scope'], name: 'ACL reconstruction', approach: 'arthroscopic',
+    positioning: 'Supine, leg holder or post, tourniquet on the thigh',
+    prep: 'ChloraPrep or DuraPrep', dressings: 'Xeroform, 4x4s, Webril, Ace wrap, knee brace',
+    trays: ['Arthroscopy tray', 'ACL instrument set (vendor)'],
+    instruments: ['30° arthroscope', 'Arthroscopy pump', 'Shaver', 'Radiofrequency wand', 'Graft preparation station', 'Tunnel reamers and guide pins', 'Graft fixation (screws or buttons, vendor)'],
+    hold: ['Allograft (if planned)'],
+    sutures: ['#2 FiberWire (graft prep)', '2-0 Vicryl', '3-0 Nylon (skin)'],
+    machines: ['Arthroscopy pump and shaver', 'Tourniquet machine'],
+    tourniquet: 'thigh', cArm: 'no',
+    specimen: 'None',
+  },
+  {
+    id: 'orif-ankle', specialty: 'Orthopedics', domains: ['trauma', 'foot'], name: 'ORIF ankle fracture', approach: 'open',
     positioning: 'Supine, bump under the hip, tourniquet on the thigh',
     prep: 'ChloraPrep or DuraPrep, foot to tourniquet', dressings: 'Xeroform, 4x4s, Webril, posterior splint, Ace wrap',
     trays: ['Small fragment set', 'Basic ortho tray'],
@@ -219,7 +434,20 @@ export const STANDARD_CARDS = [
     specimen: 'None',
   },
   {
-    id: 'carpal-tunnel', specialty: 'Orthopedics', name: 'Carpal tunnel release', approach: 'open',
+    id: 'hip-nail', specialty: 'Orthopedics', domains: ['trauma'], name: 'Intramedullary nail for hip fracture', approach: 'open',
+    positioning: 'Supine on a fracture table, well leg out of the way',
+    prep: 'ChloraPrep or DuraPrep', dressings: 'Aquacel or island dressings',
+    trays: ['Basic ortho tray', 'Nail instrument set (vendor)'],
+    instruments: ['Guide wires', 'Reamers', 'Drill', 'Cephalomedullary nail and screws (vendor)', 'Mallet'],
+    hold: ['Long nails', 'Large fragment set'],
+    sutures: ['1 Vicryl (fascia)', '2-0 Vicryl', 'Staples'],
+    machines: ['Fracture table'],
+    power: 'Drill and reamer, batteries',
+    cArm: 'yes',
+    specimen: 'None',
+  },
+  {
+    id: 'carpal-tunnel', specialty: 'Hand', domains: ['hand'], name: 'Carpal tunnel release', approach: 'open',
     positioning: 'Supine, arm on a hand table, tourniquet on the upper arm',
     prep: 'ChloraPrep or Betadine', dressings: 'Xeroform, 4x4s, Kerlix, Ace wrap',
     trays: ['Hand tray'],
@@ -231,74 +459,33 @@ export const STANDARD_CARDS = [
     specimen: 'None',
   },
   {
-    id: 'c-section', specialty: 'OB/GYN', name: 'Cesarean section', approach: 'open',
-    positioning: 'Supine with left uterine displacement (wedge under the right hip)',
-    prep: 'ChloraPrep', dressings: 'Per surgeon',
-    trays: ['C-section tray'],
-    instruments: ['#10 blade', 'Bandage scissors', 'Bladder blade', 'Kocher clamps', 'Bulb syringe', 'Cord clamps', 'Cord blood tubes'],
-    hold: ['Hysterectomy tray', 'Extra laps'],
-    sutures: ['0 or 1 Chromic or Vicryl (uterus)', '0 Vicryl or PDS (fascia)', 'Staples or 4-0 Monocryl (skin)'],
-    cArm: 'no',
-    specimen: 'Placenta, per hospital policy',
+    id: 'trigger-finger', specialty: 'Hand', domains: ['hand'], name: 'Trigger finger release', approach: 'open',
+    positioning: 'Supine, arm on a hand table, tourniquet on the upper arm or forearm',
+    prep: 'ChloraPrep or Betadine', dressings: 'Xeroform, 4x4s, Coban',
+    trays: ['Hand tray'],
+    instruments: ['#15 blade', 'Senn retractors', 'Tenotomy scissors', 'Freer elevator'],
+    sutures: ['4-0 Nylon (skin)'],
+    meds: ['Lidocaine 1% plain (local)'],
+    machines: ['Tourniquet machine'],
+    tourniquet: 'upper-arm', cArm: 'no',
+    specimen: 'None',
   },
   {
-    id: 'tlh', specialty: 'OB/GYN', name: 'Total laparoscopic hysterectomy', approach: 'lap',
-    positioning: 'Lithotomy in Allen stirrups, arms tucked, steep Trendelenburg',
-    prep: 'ChloraPrep (abdomen), Betadine (vaginal)', dressings: 'Dermabond',
-    trays: ['Laparoscopy tray', 'D&C tray'],
-    instruments: ['Uterine manipulator with colpotomy cup', 'Vessel sealer (LigaSure)', 'Atraumatic graspers', 'Suction irrigator', 'Foley catheter'],
-    hold: ['Open hysterectomy tray', 'Specimen containment bag'],
-    sutures: ['0 Barbed suture (vaginal cuff)', '0 Vicryl (fascia)', '4-0 Monocryl (skin)'],
-    machines: ['Laparoscopic tower and insufflator'],
-    cArm: 'no',
-    specimen: 'Uterus and cervix, with tubes or ovaries if removed', specimenHandling: ['formalin'],
+    id: 'bunionectomy', specialty: 'Foot & Ankle', domains: ['foot'], name: 'Bunionectomy', approach: 'open',
+    positioning: 'Supine, bump under the hip, ankle tourniquet',
+    prep: 'ChloraPrep or DuraPrep, foot and ankle', dressings: 'Xeroform, 4x4s, Kling, post-op shoe',
+    trays: ['Foot & ankle tray', 'Mini fragment set'],
+    instruments: ['#15 blade', 'Small sagittal saw', 'K-wires', 'Senn retractors', 'Freer elevator', 'Fixation screws (vendor)'],
+    sutures: ['3-0 Vicryl', '4-0 Nylon (skin)'],
+    meds: ['Bupivacaine 0.5% plain (ankle block, per surgeon)'],
+    machines: ['Mini C-arm', 'Tourniquet machine'],
+    power: 'Small power system',
+    tourniquet: 'ankle', cArm: 'yes',
+    specimen: 'Bone, per hospital policy',
   },
+  // Spine and neurosurgery
   {
-    id: 'hysteroscopy-dc', specialty: 'OB/GYN', name: 'Hysteroscopy, D&C', approach: 'endoscopic',
-    positioning: 'Lithotomy in candy cane or Allen stirrups',
-    prep: 'Betadine (vaginal)', dressings: 'Pad',
-    trays: ['D&C tray', 'Hysteroscopy set'],
-    instruments: ['Weighted speculum', 'Single-tooth tenaculum', 'Uterine sound', 'Dilators', 'Curettes', 'Hysteroscope'],
-    meds: ['Paracervical block (per surgeon)'],
-    machines: ['Fluid management system'],
-    cArm: 'no',
-    specimen: 'Endometrial curettings', specimenHandling: ['formalin'],
-  },
-  {
-    id: 'ureteroscopy', specialty: 'Urology', name: 'Ureteroscopy, laser lithotripsy, stent', approach: 'endoscopic',
-    positioning: 'Lithotomy',
-    prep: 'Betadine', dressings: 'None',
-    trays: ['Cysto tray'],
-    instruments: ['Cystoscope', 'Guidewires', 'Ureteral access sheath', 'Ureteroscope (flexible or semi-rigid)', 'Stone basket', 'Laser fiber', 'Ureteral stent'],
-    hold: ['Dilating balloon'],
-    machines: ['Holmium laser', 'Irrigation set'],
-    cArm: 'yes',
-    specimen: 'Stone fragments for analysis', specimenHandling: ['dry'],
-  },
-  {
-    id: 'tonsillectomy', specialty: 'ENT', name: 'Tonsillectomy', approach: 'open',
-    positioning: 'Supine, shoulder roll, bed turned',
-    prep: 'None', dressings: 'None',
-    trays: ['Tonsil tray'],
-    instruments: ['Mouth gag (Crowe-Davis or McIvor)', 'Tonsil forceps', 'Coblation wand or Bovie with suction', 'Tonsil sponges', 'Adenoid curette (if adenoidectomy)'],
-    machines: ['Headlight'],
-    cArm: 'no',
-    specimen: 'Tonsils, per hospital policy', specimenHandling: ['formalin'],
-  },
-  {
-    id: 'thyroidectomy', specialty: 'ENT', name: 'Thyroidectomy', approach: 'open',
-    positioning: 'Supine, shoulder roll, neck extended, arms tucked',
-    prep: 'ChloraPrep', dressings: 'Dermabond',
-    trays: ['Thyroid tray'],
-    instruments: ['#15 blade', 'Harmonic or LigaSure', 'Mosquito clamps', 'Army-Navy retractors', 'Nerve stimulator probe'],
-    hold: ['Tracheostomy tray'],
-    sutures: ['3-0 Vicryl', '4-0 Monocryl (skin)'],
-    machines: ['Nerve monitor (NIM)'],
-    cArm: 'no',
-    specimen: 'Thyroid lobe(s); frozen section if ordered', specimenHandling: ['formalin'],
-  },
-  {
-    id: 'lumbar-laminectomy', specialty: 'Spine', name: 'Lumbar laminectomy and discectomy', approach: 'open',
+    id: 'lumbar-laminectomy', specialty: 'Spine', domains: ['spine'], name: 'Lumbar laminectomy and discectomy', approach: 'open',
     positioning: 'Prone on a Jackson table or Wilson frame, pressure points padded',
     prep: 'ChloraPrep or DuraPrep', dressings: 'Per surgeon',
     trays: ['Laminectomy tray', 'Kerrison set'],
@@ -310,7 +497,21 @@ export const STANDARD_CARDS = [
     specimen: 'Disc material, if removed', specimenHandling: ['formalin'],
   },
   {
-    id: 'acdf', specialty: 'Spine', name: 'Anterior cervical discectomy and fusion (ACDF)', approach: 'open',
+    id: 'lumbar-fusion', specialty: 'Spine', domains: ['spine'], name: 'Posterior lumbar fusion with pedicle screws', approach: 'open',
+    positioning: 'Prone on a Jackson table, pressure points padded, arms forward',
+    prep: 'ChloraPrep or DuraPrep', dressings: 'Per surgeon',
+    trays: ['Laminectomy tray', 'Kerrison set', 'Pedicle screw set (vendor)'],
+    instruments: ['Cobb elevator', 'Kerrison rongeurs', 'Leksell rongeur', 'Pedicle finder and taps', 'Bipolar', 'Bone graft supplies'],
+    hold: ['Dural repair supplies', 'Hemostatic agents (Surgicel, Floseal)', 'Cell saver'],
+    sutures: ['0 Vicryl (fascia)', '2-0 Vicryl', 'Staples or 3-0 Monocryl (skin)'],
+    meds: ['Tranexamic acid (TXA)', 'Thrombin'],
+    machines: ['Neuromonitoring', 'Cell saver'],
+    power: 'High-speed drill',
+    cArm: 'yes',
+    specimen: 'Usually none',
+  },
+  {
+    id: 'acdf', specialty: 'Spine', domains: ['spine'], name: 'Anterior cervical discectomy and fusion (ACDF)', approach: 'open',
     positioning: 'Supine, shoulder roll, head on a donut, arms tucked',
     prep: 'ChloraPrep', dressings: 'Dermabond',
     trays: ['Anterior cervical tray', 'Cage and plate sets (vendor)'],
@@ -322,7 +523,150 @@ export const STANDARD_CARDS = [
     specimen: 'Usually none',
   },
   {
-    id: 'av-fistula', specialty: 'Vascular', name: 'AV fistula creation', approach: 'open',
+    id: 'craniotomy', specialty: 'Neurosurgery', domains: ['neuro'], name: 'Craniotomy for tumor', approach: 'open',
+    positioning: 'Supine or as needed, head in Mayfield pins',
+    prep: 'ChloraPrep or Betadine', dressings: 'Head wrap, per surgeon',
+    trays: ['Craniotomy tray', 'Micro instruments'],
+    instruments: ['Mayfield head holder and pins', 'Craniotome and perforator', 'Bipolar', 'Cottonoids', 'Penfield dissectors', 'Dural scissors', 'Ultrasonic aspirator (CUSA)'],
+    hold: ['Dural graft (for example DuraGen)', 'Hemostatic agents (Surgicel, Floseal)'],
+    sutures: ['4-0 Nurolon (dura)', '2-0 Vicryl (galea)', 'Staples (skin)'],
+    meds: ['Thrombin'],
+    machines: ['Microscope', 'Navigation', 'Ultrasonic aspirator (CUSA)'],
+    power: 'High-speed drill and craniotome',
+    cArm: 'no',
+    specimen: 'Tumor', specimenHandling: ['frozen', 'formalin'],
+  },
+  // OB/GYN
+  {
+    id: 'c-section', specialty: 'OB/GYN', domains: ['ob'], name: 'Cesarean section', approach: 'open',
+    positioning: 'Supine with left uterine displacement (wedge under the right hip)',
+    prep: 'ChloraPrep', dressings: 'Per surgeon',
+    trays: ['C-section tray'],
+    instruments: ['#10 blade', 'Bandage scissors', 'Bladder blade', 'Kocher clamps', 'Bulb syringe', 'Cord clamps', 'Cord blood tubes'],
+    hold: ['Hysterectomy tray', 'Extra laps'],
+    sutures: ['0 or 1 Chromic or Vicryl (uterus)', '0 Vicryl or PDS (fascia)', 'Staples or 4-0 Monocryl (skin)'],
+    cArm: 'no',
+    specimen: 'Placenta, per hospital policy',
+  },
+  {
+    id: 'tlh', specialty: 'OB/GYN', domains: ['gyn', 'lap'], name: 'Total laparoscopic hysterectomy', approach: 'lap',
+    positioning: 'Lithotomy in Allen stirrups, arms tucked, steep Trendelenburg',
+    prep: 'ChloraPrep (abdomen), Betadine (vaginal)', dressings: 'Dermabond',
+    trays: ['Laparoscopy tray', 'D&C tray'],
+    instruments: ['Uterine manipulator with colpotomy cup', 'Vessel sealer (LigaSure)', 'Atraumatic graspers', 'Suction irrigator', 'Foley catheter'],
+    hold: ['Open hysterectomy tray', 'Specimen containment bag'],
+    sutures: ['0 Barbed suture (vaginal cuff)', '0 Vicryl (fascia)', '4-0 Monocryl (skin)'],
+    machines: ['Laparoscopic tower and insufflator'],
+    cArm: 'no',
+    specimen: 'Uterus and cervix, with tubes or ovaries if removed', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'hysteroscopy-dc', specialty: 'OB/GYN', domains: ['gyn'], name: 'Hysteroscopy, D&C', approach: 'endoscopic',
+    positioning: 'Lithotomy in candy cane or Allen stirrups',
+    prep: 'Betadine (vaginal)', dressings: 'Pad',
+    trays: ['D&C tray', 'Hysteroscopy set'],
+    instruments: ['Weighted speculum', 'Single-tooth tenaculum', 'Uterine sound', 'Dilators', 'Curettes', 'Hysteroscope'],
+    meds: ['Paracervical block (per surgeon)'],
+    machines: ['Fluid management system'],
+    cArm: 'no',
+    specimen: 'Endometrial curettings', specimenHandling: ['formalin'],
+  },
+  // Urology
+  {
+    id: 'ureteroscopy', specialty: 'Urology', domains: ['uro'], name: 'Ureteroscopy, laser lithotripsy, stent', approach: 'endoscopic',
+    positioning: 'Lithotomy',
+    prep: 'Betadine', dressings: 'None',
+    trays: ['Cysto tray'],
+    instruments: ['Cystoscope', 'Guidewires', 'Ureteral access sheath', 'Ureteroscope (flexible or semi-rigid)', 'Stone basket', 'Laser fiber', 'Ureteral stent'],
+    hold: ['Dilating balloon'],
+    machines: ['Cysto tower', 'Holmium laser'],
+    cArm: 'yes',
+    specimen: 'Stone fragments for analysis', specimenHandling: ['dry'],
+  },
+  {
+    id: 'turbt', specialty: 'Urology', domains: ['uro'], name: 'Cystoscopy and TURBT', approach: 'endoscopic',
+    positioning: 'Lithotomy',
+    prep: 'Betadine', dressings: 'None',
+    trays: ['Cysto tray', 'Resectoscope set'],
+    instruments: ['Cystoscope', 'Resectoscope with loop', 'Ellik evacuator', 'Three-way Foley catheter'],
+    machines: ['Cysto tower', 'Warm irrigation'],
+    cArm: 'no',
+    specimen: 'Bladder tumor chips', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'robotic-prostatectomy', specialty: 'Urology', domains: ['uro', 'lap'], name: 'Robotic-assisted radical prostatectomy', approach: 'robotic', robot: 'da Vinci Xi',
+    positioning: 'Lithotomy, arms tucked, steep Trendelenburg',
+    prep: 'ChloraPrep (abdomen), Betadine (genitals)', dressings: 'Dermabond',
+    trays: ['Robotic instrument tray', 'Laparoscopy tray'],
+    instruments: ['Robotic 0° and 30° scopes', 'Monopolar curved scissors', 'Fenestrated bipolar forceps', 'Large needle drivers', 'Hem-o-lok clip applier', 'Specimen retrieval bag', 'Foley catheter'],
+    hold: ['Open conversion tray', 'Extra robotic instruments'],
+    sutures: ['3-0 Barbed suture (anastomosis)', '0 Vicryl (fascia)', '4-0 Monocryl (skin)'],
+    machines: ['Robot and vision cart', 'Laparoscopic tower and insufflator'],
+    cArm: 'no',
+    specimen: 'Prostate and seminal vesicles, lymph nodes if dissected', specimenHandling: ['formalin'],
+  },
+  // ENT and oral surgery
+  {
+    id: 'tonsillectomy', specialty: 'ENT', domains: ['ent'], name: 'Tonsillectomy', approach: 'open',
+    positioning: 'Supine, shoulder roll, bed turned',
+    prep: 'None', dressings: 'None',
+    trays: ['Tonsil tray'],
+    instruments: ['Mouth gag (Crowe-Davis or McIvor)', 'Tonsil forceps', 'Coblation wand or Bovie with suction', 'Tonsil sponges', 'Adenoid curette (if adenoidectomy)'],
+    machines: ['Headlight'],
+    cArm: 'no',
+    specimen: 'Tonsils, per hospital policy', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'thyroidectomy', specialty: 'ENT', domains: ['ent', 'gen'], name: 'Thyroidectomy', approach: 'open',
+    positioning: 'Supine, shoulder roll, neck extended, arms tucked',
+    prep: 'ChloraPrep', dressings: 'Dermabond',
+    trays: ['Thyroid tray'],
+    instruments: ['#15 blade', 'Harmonic or LigaSure', 'Mosquito clamps', 'Army-Navy retractors', 'Nerve stimulator probe'],
+    hold: ['Tracheostomy tray'],
+    sutures: ['3-0 Vicryl', '4-0 Monocryl (skin)'],
+    machines: ['Nerve monitor (NIM)'],
+    cArm: 'no',
+    specimen: 'Thyroid lobe(s); frozen section if ordered', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'fess', specialty: 'ENT', domains: ['ent'], name: 'Endoscopic sinus surgery (FESS)', approach: 'endoscopic',
+    positioning: 'Supine, head of bed slightly up, bed turned',
+    prep: 'None', dressings: 'Nasal packing or splints, per surgeon',
+    trays: ['Sinus instruments'],
+    instruments: ['0° and 30° sinus endoscopes', 'Microdebrider', 'Through-cutting forceps', 'Freer elevator', 'Frazier suction'],
+    meds: ['Oxymetazoline (Afrin) pledgets', 'Lidocaine 1% with epi (injection)'],
+    machines: ['Endoscopy tower', 'Microdebrider console', 'Navigation (if used)'],
+    cArm: 'no',
+    specimen: 'Sinus contents', specimenHandling: ['formalin'],
+    countNote: 'Count the pledgets in and out.',
+  },
+  {
+    id: 'ear-tubes', specialty: 'ENT', domains: ['ent'], name: 'Myringotomy with ear tubes', approach: '',
+    positioning: 'Supine, head turned',
+    prep: 'None', dressings: 'None',
+    trays: ['Ear tray'],
+    instruments: ['Ear speculum', 'Myringotomy knife', 'Alligator forceps', 'Small suction', 'Ear tubes (per surgeon)'],
+    meds: ['Antibiotic ear drops (per surgeon)'],
+    machines: ['Microscope'],
+    cArm: 'no',
+    specimen: 'None',
+  },
+  {
+    id: 'third-molars', specialty: 'Oral & Maxillofacial', domains: ['ent'], name: 'Extraction of third molars', approach: '',
+    positioning: 'Supine, nasal intubation, shoulder roll',
+    prep: 'None', dressings: 'Gauze packs',
+    trays: ['Oral surgery tray'],
+    instruments: ['Mouth prop or bite block', 'Minnesota retractor', 'Periosteal elevator (Molt)', 'Straight elevators', 'Extraction forceps', 'Surgical handpiece and burs', 'Irrigation syringe'],
+    hold: ['Throat pack'],
+    sutures: ['3-0 Chromic gut'],
+    meds: ['Lidocaine 2% with epi 1:100,000 (local)'],
+    cArm: 'no',
+    specimen: 'Teeth, per hospital policy',
+    countNote: 'Throat pack in and out: call it out loud and track it.',
+  },
+  // Vascular, cardiac, thoracic
+  {
+    id: 'av-fistula', specialty: 'Vascular', domains: ['vasc'], name: 'AV fistula creation', approach: 'open',
     positioning: 'Supine, arm out on a hand table',
     prep: 'ChloraPrep', dressings: 'Dermabond or Steri-Strips',
     trays: ['Vascular tray'],
@@ -330,6 +674,71 @@ export const STANDARD_CARDS = [
     sutures: ['6-0 or 7-0 Prolene (anastomosis)', '3-0 Vicryl', '4-0 Monocryl (skin)'],
     meds: ['Heparinized saline', 'Lidocaine 1% plain (local)'],
     machines: ['Loupes', 'Doppler'],
+    cArm: 'no',
+    specimen: 'None',
+  },
+  {
+    id: 'carotid', specialty: 'Vascular', domains: ['vasc'], name: 'Carotid endarterectomy', approach: 'open',
+    positioning: 'Supine, shoulder roll, head turned away, arms tucked',
+    prep: 'ChloraPrep', dressings: 'Dermabond',
+    trays: ['Vascular tray'],
+    instruments: ['Vascular clamps', 'Bulldog clamps', 'Potts scissors', 'Endarterectomy spatula', 'Vessel loops'],
+    hold: ['Carotid shunt', 'Patch (bovine pericardium or synthetic)'],
+    sutures: ['6-0 Prolene (patch)', '2-0 Silk ties', '3-0 Vicryl', '4-0 Monocryl (skin)'],
+    meds: ['Heparinized saline'],
+    machines: ['Neuromonitoring', 'Doppler'],
+    cArm: 'no',
+    specimen: 'Carotid plaque', specimenHandling: ['formalin'],
+  },
+  {
+    id: 'cabg', specialty: 'Cardiac', domains: ['cardio'], name: 'Coronary artery bypass grafting (CABG)', approach: 'open',
+    positioning: 'Supine, arms tucked, legs prepped for vein harvest',
+    prep: 'ChloraPrep, chin to ankles', dressings: 'Per surgeon',
+    trays: ['Cardiac tray', 'Coronary instruments'],
+    instruments: ['Sternal saw', 'Sternal retractor', 'Coronary scissors and forceps', 'Bulldog clamps', 'Aortic punch', 'Vein harvest set', 'Temporary pacing wires', 'Chest tubes'],
+    hold: ['Oscillating saw for redo sternotomy', 'Extra cannulas'],
+    sutures: ['7-0 and 8-0 Prolene (distal anastomoses)', '5-0 and 6-0 Prolene (proximal)', 'Pledgets', 'Sternal wires', '0 Vicryl'],
+    meds: ['Heparinized saline', 'Papaverine'],
+    machines: ['Cardiopulmonary bypass (perfusion)', 'Defibrillator', 'Cell saver', 'Fluid warmer'],
+    power: 'Sternal saw',
+    cArm: 'no',
+    specimen: 'None',
+  },
+  {
+    id: 'vats-lobectomy', specialty: 'Thoracic', domains: ['thoracic'], name: 'VATS lobectomy', approach: 'thoracoscopic',
+    positioning: 'Lateral decubitus, bed flexed, arms on a double arm board',
+    prep: 'ChloraPrep', dressings: 'Dermabond, chest tube dressing',
+    trays: ['Thoracic tray', 'VATS instruments'],
+    instruments: ['30° thoracoscope', 'Endoscopic stapler and loads', 'Ring forceps', 'Lung graspers', 'Specimen retrieval bag', 'Chest tube'],
+    hold: ['Thoracotomy tray', 'Rib spreader'],
+    sutures: ['0 Vicryl (fascia)', '2-0 Vicryl', '4-0 Monocryl (skin)', '0 Silk (chest tube)'],
+    machines: ['Endoscopy tower', 'Chest drainage (Pleur-evac)'],
+    cArm: 'no',
+    specimen: 'Lung lobe and lymph nodes', specimenHandling: ['formalin'],
+    specimenNotes: 'Label each lymph node station separately',
+  },
+  // Plastics and eye
+  {
+    id: 'skin-lesion', specialty: 'Plastics', domains: ['plastics'], name: 'Excision of skin lesion', approach: 'open',
+    positioning: 'Supine, or as needed for the lesion site',
+    prep: 'ChloraPrep or Betadine', dressings: 'Steri-Strips or Dermabond, Telfa, Tegaderm',
+    trays: ['Plastics tray'],
+    instruments: ['#15 blade', 'Skin hooks', 'Adson forceps', 'Iris scissors', 'Bipolar', 'Marking pen and ruler'],
+    sutures: ['4-0 Monocryl (deep)', '5-0 Nylon or Fast gut (skin)', 'Orientation suture'],
+    meds: ['Lidocaine 1% with epi (local)'],
+    cArm: 'no',
+    specimen: 'Skin lesion, oriented with a suture', specimenHandling: ['formalin'],
+    specimenNotes: 'Mark orientation as the surgeon directs (for example short suture superior, long suture lateral)',
+  },
+  {
+    id: 'cataract', specialty: 'Ophthalmology', domains: ['eye'], name: 'Cataract extraction with lens implant', approach: '',
+    positioning: 'Supine, head stabilized in a headrest',
+    prep: 'Betadine 5% ophthalmic', dressings: 'Eye shield',
+    trays: ['Cataract tray'],
+    instruments: ['Lid speculum', 'Keratome', 'Paracentesis blade', 'Capsulorhexis forceps (Utrata)', 'Phaco handpiece', 'I/A handpiece', 'Lens injector', 'Viscoelastic'],
+    sutures: ['10-0 Nylon (if needed)'],
+    meds: ['Dilating drops (per surgeon)', 'Intracameral medications (per surgeon)'],
+    machines: ['Microscope', 'Phaco machine'],
     cArm: 'no',
     specimen: 'None',
   },

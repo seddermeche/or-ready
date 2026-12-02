@@ -4,8 +4,9 @@
 
 import * as store from './db.js';
 import * as C from './catalog.js';
+import * as S from './smart.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -696,6 +697,11 @@ function paintProcedure() {
     t ? chip(t.l, null, t.e) : null,
   ].filter(Boolean);
   const template = p.templateId ? C.STANDARD_CARDS.find(x => x.id === p.templateId) : null;
+  const odd = [...new Set(S.cardMismatches(p, S.expand(S.contextFor(p, s))).map(m => m.item))];
+  const checkCard = odd.length ? h('div', { class: 'callout callout-warn check-card', role: 'note' }, icon('alert'),
+    h('div', { class: 'check-txt' },
+      h('p', null, h('strong', null, 'Check this card. '), 'Not usually used for ' + p.name + ': ', h('b', null, odd.join(', ')), '.'),
+      canEdit() ? h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => openProcSheet(id) }, 'Review') : null)) : null;
 
   const sections = [
     setupSection(p),
@@ -725,6 +731,7 @@ function paintProcedure() {
       h('h1', { class: 'proc-name' }, p.name, p.sample ? ' ' : null, p.sample ? h('span', { class: 'tag' }, 'Sample') : null),
       quick.length ? h('div', { class: 'quick' }, quick) : null,
       template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null),
+    checkCard,
     p.countNote ? callout('info', 'Count note:', p.countNote) : null,
     sections,
     canEdit() && missing.length ? h('section', { class: 'more' },
@@ -940,7 +947,8 @@ function textField(id, name, label, value, o) {
     h('label', { class: 'field-l', for: id }, label, o.required ? h('span', { class: 'req' }, ' (required)') : null, o.private ? h('span', { class: 'private' }, icon('lock'), 'Private') : null),
     o.hint ? h('p', { class: 'hint' }, o.hint) : null,
     input,
-    o.quick ? quickAdd(input, o.quick, o.quickMode || 'csv') : null,
+    o.quick ? quickAdd(input, o.quick, o.quickMode || 'csv', o) : null,
+    o.check ? warnNote(input, o.check, o) : null,
     o.err ? h('p', { class: 'err', id: id + '-err', hidden: true }, o.err) : null);
 }
 function textArea(id, name, label, value, o) {
@@ -950,12 +958,32 @@ function textArea(id, name, label, value, o) {
     h('label', { class: 'field-l', for: id }, label, o.private ? h('span', { class: 'private' }, icon('lock'), 'Private') : null),
     o.hint ? h('p', { class: 'hint', id: id + '-hint' }, o.hint) : null,
     area,
-    o.quick ? quickAdd(area, o.quick, 'lines') : null);
+    o.quick ? quickAdd(area, o.quick, 'lines', o) : null,
+    o.check ? warnNote(area, o.check, o) : null);
+}
+// A note under a field when it holds something from another kind of surgery.
+function warnNote(input, kind, o) {
+  const el = h('p', { class: 'warn-note', hidden: true, role: 'status' });
+  el.update = () => {
+    const bad = S.fieldMismatches(kind, input.value, o.getEx ? o.getEx() : null);
+    if (!bad.length) { el.hidden = true; el.replaceChildren(); return; }
+    const name = o.procName ? o.procName() : '';
+    put(el, icon('alert'), h('span', null, 'Not usually used for ' + (name || 'this procedure') + ': ', h('b', null, bad.join(', ')), '. Keep it only if it’s right for this surgeon.'));
+    el.hidden = false;
+  };
+  input.addEventListener('input', el.update);
+  if (o.notes) o.notes.push(el);
+  el.update();
+  return el;
 }
 // A row of tap-to-add suggestions under a field. Tapping again removes it.
-function quickAdd(target, options, mode) {
+// On a procedure card it only shows items that fit the kind of surgery; Show all lists everything.
+function quickAdd(target, options, mode, o) {
+  o = o || {};
   const strip = h('div', { class: 'qa', role: 'group', 'aria-label': 'Quick add' });
-  const opts = () => (typeof options === 'function' ? options() : options) || [];
+  let showAll = false;
+  const asItem = x => (typeof x === 'string' ? { label: x, tags: ['any'] } : x);
+  const opts = () => ((typeof options === 'function' ? options() : options) || []).map(asItem);
   const has = opt => {
     const v = target.value;
     if (mode === 'lines') return lines(v).some(l => norm(l) === norm(opt));
@@ -982,15 +1010,25 @@ function quickAdd(target, options, mode) {
     target.dispatchEvent(new Event('input', { bubbles: true }));
   }
   function paint() {
-    const list = opts();
-    strip.hidden = !list.length;
-    put(strip, list.map(opt => {
-      const on = has(opt);
-      return h('button', { type: 'button', class: 'qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => toggle(opt) }, icon(on ? 'check' : 'plus'), opt);
-    }));
+    const all = opts();
+    const ctx = o.getCtx ? o.getCtx() : null;
+    const fitting = ctx && ctx.size ? S.filterOptions(all, ctx) : all;
+    const list = showAll ? all : fitting;
+    // Something already picked stays visible so it can be removed, even if it doesn't fit.
+    const picked = all.filter(x => has(x.label) && !list.includes(x));
+    strip.hidden = !all.length;
+    const chip = x => {
+      const on = has(x.label);
+      return h('button', { type: 'button', class: 'qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => toggle(x.label) }, icon(on ? 'check' : 'plus'), x.label);
+    };
+    const more = fitting.length < all.length
+      ? h('button', { type: 'button', class: 'qa-chip qa-more', 'aria-pressed': showAll ? 'true' : 'false', onclick: () => { showAll = !showAll; paint(); } }, showAll ? 'Only matching' : 'Show all')
+      : null;
+    put(strip, more, picked.map(chip), list.map(chip));
   }
   target.addEventListener('input', paint);
   strip.repaint = paint;
+  if (o.strips) o.strips.push(strip);
   paint();
   return strip;
 }
@@ -1167,8 +1205,10 @@ function openTemplatePicker(surgeonId) {
     const q = input.value.trim();
     const cards = C.STANDARD_CARDS.filter(t => !q || matches(t.name + ' ' + t.specialty, q));
     const specs = [...new Set(cards.map(t => t.specialty))];
-    const mine = norm(s.specialty);
-    specs.sort((a, b) => (norm(b) === mine) - (norm(a) === mine));
+    // The surgeon's own kind of surgery comes first.
+    const mine = S.expand(new Set(S.specialtyDomains(s.specialty)));
+    const fitsMine = sp => mine.size > 0 && cards.some(t => t.specialty === sp && t.domains.some(d => mine.has(d)));
+    specs.sort((a, b) => fitsMine(b) - fitsMine(a));
     put(listBox,
       cards.length ? specs.map(sp => h('section', { class: 'stack' },
         h('h3', { class: 'sec-h' }, sp),
@@ -1191,7 +1231,7 @@ function openTemplatePicker(surgeonId) {
 function fromTemplate(t, surgeonId) {
   const p = { surgeonId, templateId: t.id };
   for (const [k, v] of Object.entries(t)) {
-    if (k === 'id' || k === 'specialty') continue;
+    if (k === 'id' || k === 'specialty' || k === 'domains') continue;
     p[k] = Array.isArray(v) && k !== 'specimenHandling' ? v.join('\n') : v;
   }
   return p;
@@ -1272,18 +1312,29 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
   const s = state.surgeons.get(sid) || {};
   const draft = { photos: (pid ? (p.photos || []) : []).map(id => ({ id })), fresh: new Set(), closed: false };
   let ctl = null;
-  datalist('dl-robots', C.ROBOTS);
-  datalist('dl-vendors', C.VENDORS.map(v => v.name));
-  datalist('dl-trays', C.TRAYS);
-  datalist('dl-cements', C.CEMENTS);
-  datalist('dl-power', C.POWER);
+  const labels = list => list.map(x => x.label);
+  datalist('dl-robots', labels(C.ROBOTS));
+  datalist('dl-vendors', labels(C.VENDORS));
+  datalist('dl-cements', labels(C.CEMENTS));
+  datalist('dl-power', labels(C.POWER));
 
-  const vendorField = textField('pf-vendor', 'vendor', 'Company', p.vendor, { placeholder: 'e.g. Stryker', cap: 'words', list: 'dl-vendors', quick: C.VENDORS.map(v => v.name), quickMode: 'set' });
+  // Smart suggestions: what kind of surgery this card is, kept up to date as the name and approach change.
+  let ctx = new Set(), ex = new Set();
+  let nameInput = null;
+  const smart = {
+    getCtx: () => ctx, getEx: () => ex, strips: [], notes: [],
+    procName: () => (nameInput && nameInput.value.trim()) || '',
+  };
+  const opt = extra => Object.assign({}, smart, extra);
+
+  const vendorField = textField('pf-vendor', 'vendor', 'Company', p.vendor, opt({ placeholder: 'e.g. Stryker', cap: 'words', list: 'dl-vendors', quick: C.VENDORS, quickMode: 'set', check: 'vendor' }));
   const vendorInput = vendorField.querySelector('input');
   const systemsFor = () => { const v = C.VENDORS.find(x => norm(x.name) === norm(vendorInput.value)); return v ? v.systems : []; };
-  const systemField = textField('pf-system', 'system', 'Implant system', p.system, { placeholder: 'e.g. Triathlon knee', cap: 'words', quick: systemsFor, quickMode: 'set' });
+  const systemField = textField('pf-system', 'system', 'Implant system', p.system, opt({ placeholder: 'e.g. Triathlon knee', cap: 'words', quick: systemsFor, quickMode: 'set', check: 'system' }));
   const systemStrip = systemField.querySelector('.qa');
   vendorInput.addEventListener('input', () => { if (systemStrip) systemStrip.repaint(); });
+  const ctxHint = h('p', { class: 'ctx-hint', 'aria-live': 'polite' });
+  const tqNote = h('p', { class: 'warn-note', hidden: true, role: 'status' });
 
   const filledImplants = hasImplants(p), filledEquip = hasEquipment(p), filledSpec = hasSpecimen(p);
   const form = h('form', { class: 'form', id: 'proc-form', novalidate: true, onsubmit: e => e.preventDefault() },
@@ -1291,15 +1342,16 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
     template ? callout('info', 'Started from the standard ' + template.name.toLowerCase() + ' card.', 'Change anything this surgeon does differently, and check it against your hospital’s card.') : null,
     fold('grp-basics', 'Procedure & setup', true,
       textField('pf-name', 'name', 'Procedure name', p.name, { placeholder: 'e.g. Laparoscopic cholecystectomy', required: true, err: 'Add the procedure name.' }),
+      ctxHint,
       seg('approach', 'Approach', OPTS.approach, p.approach),
-      textField('pf-robot', 'robot', 'Robot or navigation', p.robot, { placeholder: 'e.g. da Vinci Xi, Mako', list: 'dl-robots', quick: C.ROBOTS, quickMode: 'set' }),
-      textField('pf-pos', 'positioning', 'Positioning', p.positioning, { placeholder: 'e.g. Supine, arms out', quick: C.POSITIONS }),
-      textField('pf-prep', 'prep', 'Skin prep', p.prep, { placeholder: 'e.g. ChloraPrep', quick: C.PREPS }),
-      textField('pf-dress', 'dressings', 'Dressings', p.dressings, { placeholder: 'e.g. Dermabond', quick: C.DRESSINGS })),
+      textField('pf-robot', 'robot', 'Robot or navigation', p.robot, opt({ placeholder: 'e.g. da Vinci Xi, Mako', list: 'dl-robots', quick: C.ROBOTS, quickMode: 'set', check: 'robot' })),
+      textField('pf-pos', 'positioning', 'Positioning', p.positioning, opt({ placeholder: 'e.g. Supine, arms out', quick: C.POSITIONS, check: 'positioning' })),
+      textField('pf-prep', 'prep', 'Skin prep', p.prep, opt({ placeholder: 'e.g. ChloraPrep', quick: C.PREPS })),
+      textField('pf-dress', 'dressings', 'Dressings', p.dressings, opt({ placeholder: 'e.g. Dermabond', quick: C.DRESSINGS, check: 'dressings' }))),
     fold('grp-trays', 'Trays & instruments', true,
-      textArea('pf-trays', 'trays', 'Trays', p.trays, { rows: 2, hint: 'One per line. Main tray first, then add-ons.', placeholder: 'Laparoscopy tray', quick: C.TRAYS }),
-      textArea('pf-inst', 'instruments', 'Must-have instruments', p.instruments, { rows: 5, hint: 'One per line. What this surgeon always wants open.', placeholder: '#10 blade\nMetzenbaum scissors', quick: C.INSTRUMENTS }),
-      textArea('pf-hold', 'hold', 'Have in the room (hold)', p.hold, { rows: 2, hint: 'Ready in the room but not opened.', placeholder: 'Open conversion tray', quick: C.HOLD })),
+      textArea('pf-trays', 'trays', 'Trays', p.trays, opt({ rows: 2, hint: 'One per line. Main tray first, then add-ons.', placeholder: 'Laparoscopy tray', quick: C.TRAYS, check: 'trays' })),
+      textArea('pf-inst', 'instruments', 'Must-have instruments', p.instruments, opt({ rows: 5, hint: 'One per line. What this surgeon always wants open.', placeholder: '#10 blade\nMetzenbaum scissors', quick: C.INSTRUMENTS, check: 'instruments' })),
+      textArea('pf-hold', 'hold', 'Have in the room (hold)', p.hold, opt({ rows: 2, hint: 'Ready in the room but not opened.', placeholder: 'Open conversion tray', quick: C.HOLD, check: 'hold' }))),
     fold('grp-implants', 'Implants & vendor', filledImplants,
       vendorField,
       systemField,
@@ -1307,21 +1359,22 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
       textField('pf-rep', 'repName', 'Rep name', p.repName, { placeholder: 'Name', cap: 'words' }),
       textField('pf-repphone', 'repPhone', 'Rep phone', p.repPhone, { type: 'tel', inputmode: 'tel', placeholder: 'e.g. (201) 555-0142' }),
       seg('repInRoom', 'Rep in the room', OPTS.repInRoom, p.repInRoom),
-      textArea('pf-loaners', 'loaners', 'Loaner trays', p.loaners, { rows: 2, hint: 'One per line.', placeholder: 'Knee instrument set 1 of 3' }),
+      textArea('pf-loaners', 'loaners', 'Loaner trays', p.loaners, opt({ rows: 2, hint: 'One per line.', placeholder: 'Knee instrument set 1 of 3', check: 'loaners' })),
       textField('pf-loanernote', 'loanerNote', 'Loaner note', p.loanerNote, { placeholder: 'e.g. Must arrive the day before for sterilization' }),
-      textField('pf-cement', 'cement', 'Cement', p.cement, { placeholder: 'e.g. Simplex P with Tobramycin', list: 'dl-cements', quick: C.CEMENTS, quickMode: 'set' })),
+      textField('pf-cement', 'cement', 'Cement', p.cement, opt({ placeholder: 'e.g. Simplex P with Tobramycin', list: 'dl-cements', quick: C.CEMENTS, quickMode: 'set', check: 'cement' }))),
     fold('grp-equipment', 'Equipment & settings', filledEquip,
-      textField('pf-power', 'power', 'Power equipment', p.power, { placeholder: 'e.g. Stryker System 8, 2 batteries', list: 'dl-power', quick: C.POWER, quickMode: 'set' }),
+      textField('pf-power', 'power', 'Power equipment', p.power, opt({ placeholder: 'e.g. Stryker System 8, 2 batteries', list: 'dl-power', quick: C.POWER, quickMode: 'set', check: 'power' })),
       seg('cArm', 'C-arm', OPTS.cArm, p.cArm),
       seg('cArmSide', 'C-arm comes in from', OPTS.cArmSide, p.cArmSide),
       textField('pf-monitor', 'cArmMonitor', 'C-arm monitor', p.cArmMonitor, { placeholder: 'e.g. Head of the bed, patient’s right' }),
       seg('tourniquet', 'Tourniquet', OPTS.tourniquet, p.tourniquet),
+      tqNote,
       textField('pf-tqp', 'tourniquetPressure', 'Tourniquet pressure', p.tourniquetPressure, { placeholder: 'e.g. 250 mmHg' }),
       textField('pf-esu', 'esu', 'Bovie settings', p.esu, { placeholder: 'e.g. Cut 30, Coag 30' }),
-      textArea('pf-mach', 'machines', 'Machines & extras', p.machines, { rows: 2, hint: 'One per line.', placeholder: 'Bair Hugger\nSmoke evacuator', quick: C.MACHINES })),
+      textArea('pf-mach', 'machines', 'Machines & extras', p.machines, opt({ rows: 2, hint: 'One per line.', placeholder: 'Bair Hugger\nSmoke evacuator', quick: C.MACHINES, check: 'machines' }))),
     fold('grp-sutures', 'Sutures & meds', true,
-      textArea('pf-sut', 'sutures', 'Sutures', p.sutures, { rows: 3, hint: 'One per line.', placeholder: '0 Vicryl UR-6\n4-0 Monocryl', quick: C.SUTURES }),
-      textArea('pf-med', 'meds', 'Medications on the field', p.meds, { rows: 2, hint: 'One per line.', placeholder: 'Bupivacaine 0.25% with epi, 20 mL', quick: C.MEDS })),
+      textArea('pf-sut', 'sutures', 'Sutures', p.sutures, opt({ rows: 3, hint: 'One per line.', placeholder: '0 Vicryl UR-6\n4-0 Monocryl', quick: C.SUTURES, check: 'sutures' })),
+      textArea('pf-med', 'meds', 'Medications on the field', p.meds, opt({ rows: 2, hint: 'One per line.', placeholder: 'Bupivacaine 0.25% with epi, 20 mL', quick: C.MEDS, check: 'meds' }))),
     fold('grp-specimen', 'Specimen & count', filledSpec,
       textField('pf-spec', 'specimen', 'Expected specimen', p.specimen, { placeholder: 'e.g. Gallbladder' }),
       multi('specimenHandling', 'Send it', OPTS.handling, p.specimenHandling),
@@ -1331,6 +1384,31 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
     fold('grp-notes', 'Notes', !!p.notes,
       textArea('pf-notes', 'notes', 'Notes', p.notes, { rows: 4, placeholder: 'Anything else the team should know' })));
   radioToggle(form);
+  nameInput = form.querySelector('#pf-name');
+  const approachNow = () => { const r = form.querySelector('input[name="approach"]:checked'); return r ? r.value : ''; };
+  tqNote.update = () => {
+    const r = form.querySelector('input[name="tourniquet"]:checked');
+    if (!S.tourniquetMismatch(r ? r.value : '', ex)) { tqNote.hidden = true; tqNote.replaceChildren(); return; }
+    put(tqNote, icon('alert'), h('span', null, 'A tourniquet isn’t usually used for ' + (smart.procName() || 'this procedure') + '. Keep it only if it’s right for this surgeon.'));
+    tqNote.hidden = false;
+  };
+  function recompute() {
+    ctx = S.contextFor({ name: nameInput.value, approach: approachNow(), templateId: p.templateId }, s);
+    ex = S.expand(ctx);
+    const label = S.contextLabel(ctx);
+    put(ctxHint, icon('layers'), label ? 'Suggestions for ' + label + '.' : 'Type the procedure name to see suggestions that fit it.');
+    smart.strips.forEach(st => st.repaint());
+    smart.notes.forEach(n => n.update());
+    tqNote.update();
+  }
+  let recomputeTimer = null;
+  nameInput.addEventListener('input', () => { clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 150); });
+  form.addEventListener('change', e => {
+    const n = e.target && e.target.name;
+    if (n === 'approach') recompute();
+    else if (n === 'tourniquet') tqNote.update();
+  });
+  recompute();
   if (pid) form.append(dangerZone('Delete procedure card', 'Delete the ' + (p.name || 'procedure') + ' card? This can’t be undone.', doDelete));
   const scrollMap = { basics: 'grp-basics', trays: 'grp-trays', implants: 'grp-implants', equipment: 'grp-equipment', sutures: 'grp-sutures', specimen: 'grp-specimen', photos: 'grp-photos', notes: 'grp-notes' };
   ctl = openSheet({
