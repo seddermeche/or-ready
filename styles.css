@@ -441,6 +441,59 @@ textarea.input { resize: vertical; min-height: 84px; }
 .toast { position: fixed; z-index: 40; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: max-content; max-width: min(420px, calc(100vw - 32px)); padding: 12px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 700; text-align: center; box-shadow: var(--shadow); }
 .toast.is-error { background: var(--stop); color: var(--stop-ink); }
 
+/* Print sheet */
+.print-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.print-actions .btn { flex: 1 1 140px; }
+.print-private { display: flex; align-items: flex-start; gap: 8px; color: var(--ink-2); font-size: 15px; }
+.print-private .ic { width: 18px; height: 18px; margin-top: 2px; color: var(--ink-3); }
+.print-status:empty { display: none; }
+.pd-frame { position: relative; overflow: hidden; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgba(15, 31, 27, .14), 0 6px 18px rgba(15, 31, 27, .12); }
+.pd-page { width: 816px; padding: 48px; background: #fff; transform-origin: 0 0; }
+
+/* The printed card: regular letter paper, always dark ink on white.
+   Sizes are in points so the preview and the paper match. */
+#print-root { display: none; }
+.pd { color: #0F1F1B; background: #fff; font-family: var(--font-body); font-size: 10.5pt; line-height: 1.35; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.pd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16pt; padding-bottom: 10pt; border-bottom: 1.6pt solid #0B6B5C; }
+.pd-head-txt { min-width: 0; display: flex; flex-direction: column; gap: 3pt; }
+.pd-brand { font-family: var(--font-display); font-size: 8pt; font-weight: 700; font-stretch: 110%; letter-spacing: .1em; text-transform: uppercase; color: #63766D; }
+.pd-title { font-family: var(--font-display); font-size: 22pt; font-weight: 800; font-stretch: 106%; line-height: 1.12; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.pd-sub { font-size: 12pt; color: #4A5F59; }
+.pd-meta { font-size: 9.5pt; color: #63766D; }
+.pd-glove { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 70pt; height: 62pt; border-radius: 8pt; background: #28568A; color: #fff; }
+.pd-glove b { font-family: var(--font-display); font-size: 28pt; font-weight: 800; line-height: 1; }
+.pd-glove small { margin-top: 4pt; font-size: 7pt; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.pd-sec { margin-top: 14pt; }
+.pd-h { font-family: var(--font-display); font-size: 9.5pt; font-weight: 700; font-stretch: 110%; letter-spacing: .09em; text-transform: uppercase; color: #0B6B5C; padding-bottom: 4pt; margin-bottom: 6pt; border-bottom: .75pt solid #D4DFDA; break-after: avoid; page-break-after: avoid; }
+.pd-kv { width: 100%; border-collapse: collapse; }
+.pd-kv tr { break-inside: avoid; page-break-inside: avoid; }
+.pd-kv th { width: 26%; padding: 2.5pt 12pt 2.5pt 0; text-align: left; vertical-align: top; font-size: 9.5pt; font-weight: 400; color: #4A5F59; }
+.pd-kv td { padding: 2.5pt 0; vertical-align: top; font-weight: 700; overflow-wrap: anywhere; }
+.pd-kv.two { table-layout: fixed; }
+.pd-kv.two th { width: 18%; }
+.pd-kv.two td { width: 32%; padding-right: 14pt; }
+.pd-list { margin-top: 6pt; }
+.pd-kv + .pd-list { margin-top: 10pt; }
+.pd-h3 { margin-bottom: 3pt; font-size: 10.5pt; font-weight: 700; break-after: avoid; page-break-after: avoid; }
+.pd-h3 span { font-weight: 400; color: #63766D; }
+.pd-check { list-style: none; margin: 0; padding: 0; }
+.pd-check li { position: relative; display: inline-block; width: 100%; padding: 1.5pt 12pt 1.5pt 16pt; vertical-align: top; overflow-wrap: anywhere; break-inside: avoid; page-break-inside: avoid; }
+.pd-check.two li { width: 50%; }
+.pd-check li::before { content: ""; position: absolute; left: 0; top: 4pt; width: 8.5pt; height: 8.5pt; border: .9pt solid #4A5F59; border-radius: 1.5pt; }
+.pd-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-ph-grid { font-size: 0; margin-right: -8pt; }
+.pd-ph { display: inline-block; width: 33.333%; padding: 0 8pt 8pt 0; vertical-align: top; break-inside: avoid; page-break-inside: avoid; }
+.pd-ph img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #F2F5F4; border-radius: 3pt; }
+.pd-ph img[data-missing] { visibility: hidden; }
+.pd-foot { margin-top: 16pt; padding-top: 6pt; border-top: .75pt solid #D4DFDA; font-size: 8pt; color: #63766D; }
+
+@media print {
+  @page { margin: 0.5in; }
+  html.has-print, html.has-print body { background: #fff !important; overflow: visible !important; height: auto !important; min-height: 0 !important; }
+  html.has-print body > *:not(#print-root) { display: none !important; }
+  html.has-print #print-root { display: block !important; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .enter, .sheet { animation: none; }
   .bar, .bar-title, .fold-h .ic { transition: none; }

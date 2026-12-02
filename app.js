@@ -5,8 +5,9 @@
 import * as store from './db.js';
 import * as C from './catalog.js';
 import * as S from './smart.js';
+import * as P from './print.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -102,6 +103,7 @@ const ICONS = {
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
   layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/>',
+  printer: '<path d="M7 9V3h10v6"/><path d="M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -675,7 +677,10 @@ function procsSection(id) {
 function barProcedure() {
   const id = state.view.id;
   const p = state.procedures.get(id);
-  barNav(p ? p.name : '', p && canEdit() ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openProcSheet(id) }, 'Edit') : null);
+  barNav(p ? p.name : '', p ? [
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Print this card', onclick: () => openPrintSheet(id) }, icon('printer')),
+    canEdit() ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openProcSheet(id) }, 'Edit') : null,
+  ] : null);
 }
 let lastRecent = null;
 function paintProcedure() {
@@ -736,7 +741,9 @@ function paintProcedure() {
     sections,
     canEdit() && missing.length ? h('section', { class: 'more' },
       h('h2', { class: 'sec-h' }, 'Add to this card'),
-      h('div', { class: 'more-chips' }, missing.map(([label, key]) => h('button', { class: 'more-chip', type: 'button', onclick: edit(key) }, icon('plus'), label)))) : null);
+      h('div', { class: 'more-chips' }, missing.map(([label, key]) => h('button', { class: 'more-chip', type: 'button', onclick: edit(key) }, icon('plus'), label)))) : null,
+    h('section', { class: 'print-cta' },
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => openPrintSheet(id) }, icon('printer'), 'Print this card')));
 }
 function hasSetup(p) { return !!(p.positioning || p.prep || p.dressings); }
 function hasImplants(p) { return !!(p.vendor || p.system || p.sizes || p.repName || p.repPhone || p.repInRoom || lines(p.loaners).length || p.loanerNote || p.cement); }
@@ -1513,6 +1520,154 @@ async function addSamples() {
   } catch (e) { toast(saveError(), true); }
 }
 
+/* ---------- Print a procedure card ---------- */
+// Regular letter-size paper. The temper face, private tips and time-out rating never print.
+const PRINT_FNS = { lab, gloveText, approachText };
+let printTitle = null;
+let printAuto = false;
+function isMobile() { return isIOS() || /android/i.test(navigator.userAgent); }
+function printModelFor(pid) {
+  const p = state.procedures.get(pid);
+  return p ? P.printModel(p, state.surgeons.get(p.surgeonId) || {}, PRINT_FNS) : null;
+}
+// The browser prints a hidden copy of the card (see #print-root in styles.css).
+function fillPrintRoot(m) {
+  put($('#print-root'), P.renderPrintDoc(m, h, photoImg));
+  document.documentElement.classList.add('has-print');
+  if (printTitle == null) printTitle = document.title;
+  document.title = P.fileBase(m);   // browsers name a saved PDF after the page title
+}
+function clearPrintRoot() {
+  put($('#print-root'));
+  document.documentElement.classList.remove('has-print');
+  if (printTitle != null) { document.title = printTitle; printTitle = null; }
+}
+function photosPending(root) {
+  return [...root.querySelectorAll('img')].filter(im => !im.dataset.missing && !(im.complete && im.naturalWidth));
+}
+function whenLoaded(imgs, ms) {
+  return Promise.race([
+    Promise.all(imgs.map(im => new Promise(r => { im.addEventListener('load', r, { once: true }); im.addEventListener('error', r, { once: true }); }))),
+    new Promise(r => setTimeout(r, ms)),
+  ]);
+}
+// Photos go into the PDF as JPEGs, at most 1400 px on the long side.
+async function photoForPdf(id) {
+  const url = await photoURL(id);
+  if (!url) return null;
+  const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+  const w = img.naturalWidth, ht = img.naturalHeight;
+  if (!w || !ht) return null;
+  const k = Math.min(1, 1400 / Math.max(w, ht));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k));
+  c.height = Math.max(1, Math.round(ht * k));
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return { data: c.toDataURL('image/jpeg', 0.85), w: c.width, h: c.height };
+}
+function downloadFile(file) {
+  const url = URL.createObjectURL(file);
+  const a = h('a', { href: url, download: file.name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function openPrintSheet(pid) {
+  const m = printModelFor(pid);
+  if (!m) return;
+  // The iPhone home-screen app can't print the page itself, so it prints a PDF through the share menu.
+  const shareFirst = isIOS() && isStandalone() && !!navigator.canShare;
+  const name = P.pdfName(m);
+  let pdfFile = null, pdfJob = null, closed = false;
+  const makePdf = () => {
+    if (!pdfJob) {
+      pdfJob = P.buildPdf(m, photoForPdf).then(blob => (pdfFile = new File([blob], name, { type: 'application/pdf' })));
+      pdfJob.catch(() => { pdfJob = null; });
+    }
+    return pdfJob;
+  };
+
+  const status = h('p', { class: 'hint print-status', role: 'status' });
+  const printBtn = h('button', { class: 'btn btn-primary', type: 'button' }, icon('printer'), 'Print');
+  const pdfBtn = h('button', { class: 'btn btn-quiet', type: 'button' }, icon('download'), 'Save as PDF');
+  const again = h('button', { class: 'btn btn-primary btn-block', type: 'button', hidden: true }, icon('printer'), 'Open the menu');
+  const busy = (on, text) => { printBtn.disabled = on; pdfBtn.disabled = on; status.textContent = text || ''; };
+
+  const share = async file => {
+    again.hidden = true;
+    try { await navigator.share({ files: [file], title: file.name }); }
+    catch (e) {
+      if (e && e.name === 'AbortError') return;   // they closed the menu
+      if (e && e.name === 'NotAllowedError') { again.hidden = false; status.textContent = 'Your phone needs one more tap.'; again.focus(); return; }
+      toast('Couldn’t open the menu. Try Save as PDF.', true);
+    }
+  };
+  const deliver = async () => {
+    let file = pdfFile;
+    if (!file) {
+      busy(true, 'Making the PDF…');
+      try { file = await makePdf(); }
+      catch (e) { busy(false); toast('Couldn’t make the PDF. Try again.', true); return; }
+      busy(false);
+      if (closed) return;
+    }
+    if (isMobile() && navigator.canShare && navigator.canShare({ files: [file] })) await share(file);
+    else downloadFile(file);
+  };
+  again.addEventListener('click', () => { status.textContent = ''; if (pdfFile) share(pdfFile); });
+  printBtn.addEventListener('click', async () => {
+    if (shareFirst) { deliver(); return; }
+    const pending = photosPending($('#print-root'));
+    if (pending.length) {
+      busy(true, 'Loading photos…');
+      await whenLoaded(pending, 2500);
+      busy(false);
+      if (closed) return;
+    }
+    window.print();
+  });
+  pdfBtn.addEventListener('click', deliver);
+
+  // Preview: the real letter-size page, shrunk to fit the screen.
+  const page = h('div', { class: 'pd-page' }, P.renderPrintDoc(m, h, photoImg));
+  const frame = h('div', { class: 'pd-frame' }, page);
+  const fit = () => {
+    const k = Math.min(1, frame.clientWidth / (page.offsetWidth || 1));
+    page.style.transform = k < 1 ? 'scale(' + k + ')' : '';
+    const height = Math.ceil(page.offsetHeight * k) + 'px';
+    if (frame.style.height !== height) frame.style.height = height;
+  };
+  const ro = window.ResizeObserver ? new ResizeObserver(fit) : null;
+  if (ro) { ro.observe(frame); ro.observe(page); } else window.addEventListener('resize', fit);
+
+  const body = h('div', { class: 'form' },
+    h('section', { class: 'group' },
+      h('p', null, shareFirst
+        ? 'Tap Print, then tap Print again in the menu that opens. You can also save the PDF to Files or send it by email.'
+        : 'Prints on regular letter-size paper. Save as PDF makes a file you can email, text or print later.'),
+      h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips and time-out rating.'),
+      h('div', { class: 'print-actions' }, printBtn, pdfBtn),
+      again, status),
+    h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, 'Preview'),
+      frame));
+  openSheet({
+    title: 'Print card', body, viewOnly: true,
+    onClose: () => {
+      closed = true;
+      if (ro) ro.disconnect(); else window.removeEventListener('resize', fit);
+      clearPrintRoot();
+    },
+  });
+  fillPrintRoot(m);
+  requestAnimationFrame(fit);
+  if (isMobile()) makePdf().catch(() => {});   // ready before they tap, so the menu opens on the first tap
+}
+
 /* ---------- Settings: install, backup, restore, about ---------- */
 let pendingBackup = null;
 function openSettings() {
@@ -1665,6 +1820,15 @@ function start() {
   window.addEventListener('scroll', updateBarScrolled, { passive: true });
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; refresh(); });
   window.addEventListener('appinstalled', () => { installPrompt = null; refresh(); });
+  // Printing from the browser's own menu on a procedure card prints the paper version too.
+  window.addEventListener('beforeprint', () => {
+    if ($('#print-root').firstChild || state.view.name !== 'procedure') return;
+    const m = printModelFor(state.view.id);
+    if (!m) return;
+    fillPrintRoot(m);
+    printAuto = true;
+  });
+  window.addEventListener('afterprint', () => { if (printAuto) { printAuto = false; clearPrintRoot(); } });
   history.replaceState({ depth: 0 }, '', location.href);
   state.view = parseRoute();
   mount();

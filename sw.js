@@ -1,7 +1,7 @@
 // OR Ready service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v2';
+const VERSION = 'or-ready-v3';
 const FILES = [
   './',
   'index.html',
@@ -10,6 +10,8 @@ const FILES = [
   'db.js',
   'catalog.js',
   'smart.js',
+  'print.js',
+  'vendor/jspdf.umd.min.js',
   'manifest.webmanifest',
   'fonts/archivo-latin-standard-normal.woff2',
   'fonts/atkinson-hyperlegible-latin-400-normal.woff2',

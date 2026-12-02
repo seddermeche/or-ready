@@ -18,6 +18,7 @@ It gets its own icon, opens full screen, and works without signal.
 - **Procedure cards:** approach (open, laparoscopic, robotic…), robot or navigation, positioning, skin prep, dressings, trays, must-have instruments, items to hold, implants and vendor (company, system, sizes, rep, loaners, cement), equipment and settings (power, C-arm, tourniquet, Bovie, machines), sutures, medications, specimen handling, a count note, setup photos and notes.
 - **Standard cards:** 39 common procedures across every specialty (general, colorectal, bariatric, breast, joints, sports, fracture, hand, foot & ankle, spine, neuro, OB, GYN, urology, ENT, oral surgery, vascular, cardiac, thoracic, plastics, eye) come pre-filled as a starting point. Change only what the surgeon does differently, and always check against your hospital's own card.
 - **Smart suggestions:** each card works out its kind of surgery from the procedure name, the standard card it started from, the approach and the surgeon's specialty. Tap-to-add lists show only items that fit (tap **Show all** for everything), and the app warns when something from another kind of surgery is on the card, like knee implants on a lap chole.
+- **Print a card:** tap the printer on any procedure card for a clean copy on regular letter paper, with checkboxes for pulling trays and supplies. **Save as PDF** makes a file to email or print later. On the iPhone home-screen app, Print opens the share menu with the PDF; tap Print there. The temper face, private tips and time-out rating are never printed.
 
 ## Where the cards are saved
 
@@ -35,6 +36,8 @@ Never put patient information in OR Ready.
 | `db.js` | Saving to the phone (IndexedDB) |
 | `catalog.js` | Built-in lists: vendors, trays, instruments, standard cards, each tagged by kind of surgery |
 | `smart.js` | Smart suggestions: what kind of surgery a card is, what fits, what looks out of place |
+| `print.js` | Printing: the paper version of a procedure card, and the PDF |
+| `vendor/jspdf.umd.min.js` | jsPDF 2.5.1, used to make the PDF (MIT license, see `vendor/`) |
 | `sw.js` | Offline support. Bump `VERSION` after every change |
 | `manifest.webmanifest` | App name and icons for the home screen |
 
