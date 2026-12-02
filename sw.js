@@ -1,7 +1,7 @@
 // OR Ready service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v3';
+const VERSION = 'or-ready-v4';
 const FILES = [
   './',
   'index.html',
@@ -23,7 +23,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(VERSION).then(cache => cache.addAll(FILES)));
+  // 'reload' skips the browser's own cache, so a new version never saves old files.
+  event.waitUntil(caches.open(VERSION).then(cache => cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', event => {
