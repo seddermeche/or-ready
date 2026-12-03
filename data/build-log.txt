@@ -1,12 +1,9 @@
-retry 1 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
-retry 2 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
-retry 3 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
-retry 4 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
-retry 5 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
-retry 1 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
-retry 2 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
-retry 3 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
-retry 4 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
-retry 5 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
-Could not read https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items
-BUILD FAILED
+Clinicians to look up: 1307
+looked up 800
+looked up 1000
+Surgeons kept: 195 | not surgeons: 1111 | not found: 1
+nj-bayonne-university-hospital 30 {'Podiatry': 3, 'Orthopedics': 5, 'ENT': 1, 'Trauma': 1, 'General Surgery': 7, 'OB/GYN': 3, 'Urology': 3, 'Joint Replacement': 1, 'Vascular': 1, 'Foot & Ankle': 2, 'Spine': 1, 'Cardiothoracic': 1, 'Surgical Oncology': 1}
+nj-hoboken-university-hospital 22 {'OB/GYN': 3, 'Neurosurgery': 1, 'ENT': 1, 'Orthopedics': 1, 'Trauma': 1, 'General Surgery': 6, 'Urology': 2, 'Foot & Ankle': 4, 'Colorectal': 1, 'Podiatry': 1, 'Spine': 1}
+nj-jersey-city-medical-center 97 {'General Surgery': 9, 'OB/GYN': 23, 'Hand': 5, 'Urology': 5, 'Neurosurgery': 7, 'Orthopedics': 8, 'Foot & Ankle': 2, 'ENT': 4, 'Trauma': 3, 'Ophthalmology': 9, 'Vascular': 5, 'Cardiothoracic': 3, 'Plastics': 4, 'Gynecologic Oncology': 2, 'Podiatry': 3, 'Colorectal': 1, 'Sports Medicine': 2, 'Spine': 1, 'Oral & Maxillofacial': 1}
+nj-palisades-medical-center 47 {'Foot & Ankle': 7, 'ENT': 2, 'Orthopedics': 5, 'Urology': 2, 'Colorectal': 2, 'Sports Medicine': 3, 'Vascular': 4, 'General Surgery': 8, 'OB/GYN': 5, 'Podiatry': 2, 'Neurosurgery': 1, 'Plastics': 1, 'Joint Replacement': 1, 'Hand': 1, 'Spine': 1, 'Surgical Oncology': 1, 'Cardiothoracic': 1}
+nj-secaucus-university-hospital 38 {'Sports Medicine': 2, 'OB/GYN': 1, 'ENT': 2, 'Orthopedics': 14, 'General Surgery': 7, 'Spine': 6, 'Urology': 1, 'Joint Replacement': 1, 'Foot & Ankle': 2, 'Neurosurgery': 1, 'Hand': 1}
