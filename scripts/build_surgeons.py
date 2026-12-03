@@ -270,9 +270,17 @@ def main():
             with open(os.path.join(OUT, hid + '.json'), 'w', encoding='utf-8') as f:
                 json.dump({'built': built, 'surgeons': people}, f, ensure_ascii=False, separators=(',', ':'))
             index[hid] = len(people)
+    # Campuses that Medicare reports under one CCN share one list; the app says so.
+    together = {}
+    for hids in campuses.values():
+        listed = sorted(h for h in set(hids) if h in index)
+        for hid in listed:
+            others = [h for h in listed if h != hid]
+            if others:
+                together[hid] = sorted(set(together.get(hid, [])) | set(others))
     with open(os.path.join(OUT, 'index.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'Medicare public data: Facility Affiliation Data (data.cms.gov) and the NPI Registry (npiregistry.cms.hhs.gov)',
-                   'built': built, 'hospitals': index}, f, ensure_ascii=False, separators=(',', ':'))
+                   'built': built, 'hospitals': index, 'together': together}, f, ensure_ascii=False, separators=(',', ':'))
     print('Hospitals with a list:', len(index), '| surgeons in all lists:', sum(index.values()))
     if waiting:
         print('NOT FINISHED for', len(waiting), 'hospitals:', ', '.join(waiting[:20]))
