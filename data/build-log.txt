@@ -1,0 +1,12 @@
+retry 1 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
+retry 2 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
+retry 3 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
+retry 4 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
+retry 5 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/27ea-46a8 HTTP Error 403: Forbidden
+retry 1 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
+retry 2 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
+retry 3 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
+retry 4 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
+retry 5 https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items HTTP Error 403: Forbidden
+Could not read https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items
+BUILD FAILED
