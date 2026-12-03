@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""Build OR Ready's surgeon name list from Medicare's public data (CMS Care Compare).
+"""Build OR Ready's surgeon name list from Medicare's public data.
 
-Reads two public CMS files:
-  - Facility Affiliation Data: which clinicians list which hospital
-  - Doctors and Clinicians National Downloadable File: each clinician's specialty
-Keeps only surgeons affiliated with the hospitals below and writes data/surgeons.json
-with name, credential, specialty and hospital. No addresses or phone numbers.
+Input, data/hudson-npis.csv: the NPI and Medicare hospital ID (CCN) of every clinician that
+Medicare's public Facility Affiliation Data lists at our hospitals (from data.cms.gov).
+For each NPI this reads the clinician's name and primary specialty from Medicare's public
+NPI Registry API (npiregistry.cms.hhs.gov), keeps only surgeons, and writes
+data/surgeons.json: name, credential, specialty, hospital. No addresses or phone numbers.
 
-Runs on GitHub (see .github/workflows/surgeons.yml). Re-run it to refresh the list.
+Runs on GitHub (see .github/workflows/surgeons.yml). If the registry refuses the requests,
+the script stops and says so in data/build-log.txt.
 """
 import csv
 import datetime
-import io
 import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
-META = 'https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items'
-AFFILIATION = '27ea-46a8'
-CLINICIANS = 'mj5m-pzi6'
+API = 'https://npiregistry.cms.hhs.gov/api/?version=2.1&number='
+HEADERS = {'User-Agent': 'OR-Ready-data-build/1.0 (+https://github.com/seddermeche/or-ready)'}
 
 # Medicare hospital ID (CCN) -> OR Ready hospital id (see hospitals.js)
 HOSPITALS = {
@@ -31,83 +31,38 @@ HOSPITALS = {
     '310003': 'nj-palisades-medical-center',
 }
 
-# Medicare specialty -> OR Ready specialty. Only surgeons are kept.
-SURGICAL = {
-    'GENERAL SURGERY': 'General Surgery',
-    'COLORECTAL SURGERY (PROCTOLOGY)': 'Colorectal',
-    'SURGICAL ONCOLOGY': 'Surgical Oncology',
-    'PEDIATRIC SURGERY': 'Pediatric Surgery',
-    'ORTHOPEDIC SURGERY': 'Orthopedics',
-    'HAND SURGERY': 'Hand',
-    'PODIATRY': 'Podiatry',
-    'NEUROSURGERY': 'Neurosurgery',
-    'OBSTETRICS/GYNECOLOGY': 'OB/GYN',
-    'GYNECOLOGICAL ONCOLOGY': 'Gynecologic Oncology',
-    'UROLOGY': 'Urology',
-    'OTOLARYNGOLOGY': 'ENT',
-    'ORAL SURGERY (DENTIST ONLY)': 'Oral & Maxillofacial',
-    'MAXILLOFACIAL SURGERY': 'Oral & Maxillofacial',
-    'VASCULAR SURGERY': 'Vascular',
-    'CARDIAC SURGERY': 'Cardiac',
-    'THORACIC SURGERY': 'Thoracic',
-    'PLASTIC AND RECONSTRUCTIVE SURGERY': 'Plastics',
-    'OPHTHALMOLOGY': 'Ophthalmology',
+# Provider taxonomy code -> OR Ready specialty. Exact codes first, then code families.
+EXACT = {
+    '2086S0120X': 'Pediatric Surgery', '2086S0122X': 'Plastics', '2086S0105X': 'Hand',
+    '2086X0206X': 'Surgical Oncology', '2086S0127X': 'Trauma', '2086S0129X': 'Vascular',
+    '2086S0102X': 'General Surgery', '2086H0002X': None,
+    '207XS0114X': 'Joint Replacement', '207XX0004X': 'Foot & Ankle', '207XS0106X': 'Hand',
+    '207XS0117X': 'Spine', '207XX0005X': 'Sports Medicine',
+    '207VX0201X': 'Gynecologic Oncology',
+    '2082S0105X': 'Hand',
+    '1223S0112X': 'Oral & Maxillofacial',
+    '213ES0103X': 'Foot & Ankle',
 }
+FAMILY = [
+    ('2086', 'General Surgery'), ('207X', 'Orthopedics'), ('207V', 'OB/GYN'), ('2088', 'Urology'),
+    ('207Y', 'ENT'), ('2082', 'Plastics'), ('207W', 'Ophthalmology'), ('207T', 'Neurosurgery'),
+    ('208G', 'Cardiothoracic'), ('208C', 'Colorectal'), ('204F', 'Transplant'),
+    ('204E', 'Oral & Maxillofacial'), ('213E', 'Podiatry'),
+]
 
 
-def get_json(url):
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'or-ready-data-build'})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return json.load(r)
-        except Exception as e:  # retry slow or busy responses
-            print('retry', attempt + 1, url, e, file=sys.stderr)
-            time.sleep(5 * (attempt + 1))
-    raise SystemExit('Could not read ' + url)
-
-
-def csv_url(dataset_id, title_hint):
-    """The CSV download link for a CMS dataset, found by id or, failing that, by title."""
-    try:
-        item = get_json(META + '/' + dataset_id)
-    except SystemExit:
-        item = None
-    if not item or not item.get('distribution'):
-        for it in get_json(META):
-            if title_hint.lower() in str(it.get('title', '')).lower():
-                item = it
-                break
-    if not item:
-        raise SystemExit('Dataset not found: ' + dataset_id)
-    for dist in item.get('distribution', []):
-        url = dist.get('downloadURL') or (dist.get('data') or {}).get('downloadURL')
-        if url and url.lower().split('?')[0].endswith('.csv'):
-            print('Using', item.get('title'), '->', url)
-            return url
-    raise SystemExit('No CSV for ' + dataset_id)
-
-
-def rows(url):
-    """Stream a big CSV row by row, with simplified column names."""
-    req = urllib.request.Request(url, headers={'User-Agent': 'or-ready-data-build'})
-    resp = urllib.request.urlopen(req, timeout=300)
-    text = io.TextIOWrapper(resp, encoding='utf-8-sig', errors='replace', newline='')
-    reader = csv.reader(text)
-    head = [re.sub(r'[^a-z0-9]', '', h.lower()) for h in next(reader)]
-    for r in reader:
-        yield dict(zip(head, r))
-
-
-def pick(row, *names):
-    for n in names:
-        if row.get(n):
-            return row[n].strip()
-    return ''
+def specialty_for(code):
+    code = (code or '').upper()
+    if code in EXACT:
+        return EXACT[code]
+    for prefix, name in FAMILY:
+        if code.startswith(prefix):
+            return name
+    return None
 
 
 def proper(s):
-    s = re.sub(r'\s+', ' ', s.strip().lower())
+    s = re.sub(r'\s+', ' ', (s or '').strip().lower())
     out = []
     for part in re.split(r"([ \-'])", s):
         if part and part not in " -'":
@@ -118,58 +73,78 @@ def proper(s):
     return ''.join(out)
 
 
+class Blocked(Exception):
+    pass
+
+
+def lookup(npi):
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(API + npi, headers=HEADERS)
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise Blocked('HTTP %d' % e.code)
+            if e.code == 429 or e.code >= 500:
+                time.sleep(10 * (attempt + 1))
+                continue
+            return None
+        except Exception as e:  # network hiccup
+            print('retry', npi, e, file=sys.stderr)
+            time.sleep(5 * (attempt + 1))
+    return None
+
+
 def main():
-    # 1. Who lists one of our hospitals.
-    affil = {}
-    names = {}
-    for r in rows(csv_url(AFFILIATION, 'Facility Affiliation')):
-        ccn = pick(r, 'facilityaffiliationscertificationnumber')
-        if ccn not in HOSPITALS:
-            continue
-        if 'hospital' not in pick(r, 'facilitytype').lower():
-            continue
-        npi = pick(r, 'npi')
-        if not npi:
-            continue
-        affil.setdefault(npi, set()).add(HOSPITALS[ccn])
-        names[npi] = (pick(r, 'providerfirstname', 'frstnm'), pick(r, 'providerlastname', 'lstnm'))
-    print('Clinicians affiliated with these hospitals:', len(affil))
+    hospitals_of = {}
+    with open('data/hudson-npis.csv', newline='') as f:
+        for row in csv.DictReader(f):
+            if row['ccn'] in HOSPITALS:
+                hospitals_of.setdefault(row['npi'], set()).add(HOSPITALS[row['ccn']])
+    print('Clinicians to look up:', len(hospitals_of))
 
-    # 2. Their specialty, from the national clinician file.
-    spec = {}
-    for r in rows(csv_url(CLINICIANS, 'National Downloadable File')):
-        npi = pick(r, 'npi')
-        if npi not in affil or npi in spec:
+    surgeons, not_found, other = [], 0, 0
+    for i, npi in enumerate(sorted(hospitals_of)):
+        try:
+            data = lookup(npi)
+        except Blocked as e:
+            print('STOPPED: the NPI Registry refused the requests (%s). Nothing else was tried.' % e)
+            sys.exit(0)
+        time.sleep(0.25)
+        results = (data or {}).get('results') or []
+        if not results:
+            not_found += 1
             continue
-        spec[npi] = (pick(r, 'prispec'), pick(r, 'cred'), pick(r, 'providerfirstname', 'frstnm'), pick(r, 'providerlastname', 'lstnm'))
-    print('Found specialties for:', len(spec))
-
-    # 3. Keep the surgeons.
-    surgeons = []
-    counts = {}
-    for npi, hospitals in affil.items():
-        pri, cred, first, last = spec.get(npi, ('', '', '', ''))
-        specialty = SURGICAL.get(pri.upper())
+        rec = results[0]
+        basic = rec.get('basic') or {}
+        taxes = rec.get('taxonomies') or []
+        primary = next((t for t in taxes if t.get('primary')), taxes[0] if taxes else {})
+        specialty = specialty_for(primary.get('code'))
         if not specialty:
+            other += 1
             continue
-        first = first or names[npi][0]
-        last = last or names[npi][1]
+        first, last = proper(basic.get('first_name')), proper(basic.get('last_name'))
         if not last:
             continue
-        name = 'Dr. ' + ' '.join(x for x in (proper(first), proper(last)) if x)
         surgeons.append({
             'npi': npi,
-            'name': name,
-            'cred': cred.upper().replace('.', ''),
+            'name': 'Dr. ' + ' '.join(x for x in (first, last) if x),
+            'cred': re.sub(r'[^A-Za-z,]', '', basic.get('credential') or '').upper().split(',')[0],
             'specialty': specialty,
-            'hospitals': sorted(hospitals),
+            'hospitals': sorted(hospitals_of[npi]),
         })
-        for hid in hospitals:
-            counts.setdefault(hid, {}).setdefault(specialty, 0)
-            counts[hid][specialty] += 1
+        if (i + 1) % 100 == 0:
+            print('looked up', i + 1)
+
     surgeons.sort(key=lambda s: (s['name'].split(' ')[-1], s['name']))
+    counts = {}
+    for s in surgeons:
+        for h in s['hospitals']:
+            counts.setdefault(h, {}).setdefault(s['specialty'], 0)
+            counts[h][s['specialty']] += 1
     out = {
-        'source': 'Medicare (CMS) public data: Doctors and Clinicians National Downloadable File and Facility Affiliation Data',
+        'source': 'Medicare public data: Facility Affiliation Data (data.cms.gov) and the NPI Registry (npiregistry.cms.hhs.gov)',
         'built': datetime.date.today().isoformat(),
         'hospitals': {v: k for k, v in HOSPITALS.items()},
         'counts': counts,
@@ -177,9 +152,9 @@ def main():
     }
     with open('data/surgeons.json', 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
-    print('Surgeons kept:', len(surgeons))
-    for hid, c in sorted(counts.items()):
-        print(hid, sum(c.values()), c)
+    print('Surgeons kept:', len(surgeons), '| not surgeons:', other, '| not found:', not_found)
+    for h, c in sorted(counts.items()):
+        print(h, sum(c.values()), c)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-# Builds data/surgeons.json from Medicare's public files (see scripts/build_surgeons.py).
+# Builds data/surgeons.json from Medicare's public data (see scripts/build_surgeons.py).
 # Runs when the script changes on the data-build branch, and the list can be refreshed
 # from the Actions tab with "Run workflow".
 name: Build surgeon list
@@ -6,7 +6,7 @@ name: Build surgeon list
 on:
   push:
     branches: [data-build]
-    paths: ['scripts/build_surgeons.py', '.github/workflows/surgeons.yml']
+    paths: ['scripts/build_surgeons.py', 'data/hudson-npis.csv', '.github/workflows/surgeons.yml']
   workflow_dispatch:
 
 permissions:
