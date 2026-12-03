@@ -1,9 +1,9 @@
-Clinicians at mapped hospitals: 42387 | already looked up: 39758 | to look up now: 2629
+Clinicians at mapped hospitals: 44759 | already looked up: 42387 | to look up now: 2372
 Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
 Downloaded 1.13 GB
-Filled from the bulk NPI file: 2629
+Filled from the bulk NPI file: 2372
 Left for the NPI Registry API: 0
-Hospitals with a list: 90 | surgeons in all lists: 20586
+Hospitals with a list: 94 | surgeons in all lists: 21148
   ny-nyu-brooklyn 803
   ny-nyu-long-island 803
   ny-nyu-orthopedic 803
@@ -39,6 +39,8 @@ Hospitals with a list: 90 | surgeons in all lists: 20586
   nj-centrastate 195
   nj-rwj-new-brunswick 195
   nj-chilton 189
+  ny-msk 186
+  ny-msk-koch 186
   nj-community-toms-river 183
   nj-jefferson-cherry-hill 181
   nj-jefferson-stratford 181
@@ -61,6 +63,7 @@ Hospitals with a list: 90 | surgeons in all lists: 20586
   nj-inspira-elmer 129
   nj-inspira-mullica-hill 129
   nj-virtua-lourdes 125
+  ny-nyee 124
   nj-old-bridge 120
   nj-raritan-bay 120
   nj-hackettstown 110
@@ -83,6 +86,7 @@ Hospitals with a list: 90 | surgeons in all lists: 20586
   nj-saint-peters 71
   nj-newark-beth-israel 68
   nj-rwj-rahway 67
+  ny-rumc 66
   nj-capital-regional 52
   nj-palisades-medical-center 47
   nj-trinitas 43
