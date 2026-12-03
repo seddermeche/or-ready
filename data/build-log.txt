@@ -1,11 +1,13 @@
-Clinicians at mapped hospitals: 21032 | already looked up: 17073 | to look up now: 3959
+Clinicians at mapped hospitals: 25601 | already looked up: 21032 | to look up now: 4569
 Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
 Downloaded 1.13 GB
-Filled from the bulk NPI file: 3959
+Filled from the bulk NPI file: 4569
 Left for the NPI Registry API: 0
-Hospitals with a list: 51 | surgeons in all lists: 7297
+Hospitals with a list: 60 | surgeons in all lists: 9024
   nj-morristown 432
   nj-hackensack-umc 367
+  nj-virtua-marlton 303
+  nj-virtua-voorhees 303
   nj-st-josephs-paterson 298
   nj-st-josephs-wayne 298
   nj-jersey-shore 290
@@ -14,6 +16,7 @@ Hospitals with a list: 51 | surgeons in all lists: 7297
   nj-englewood 233
   nj-ocean-university 230
   nj-jfk 220
+  nj-cooper 217
   nj-cooperman-barnabas 201
   nj-riverview 201
   nj-holy-name 199
@@ -21,14 +24,19 @@ Hospitals with a list: 51 | surgeons in all lists: 7297
   nj-rwj-new-brunswick 195
   nj-chilton 189
   nj-community-toms-river 183
+  nj-jefferson-cherry-hill 181
+  nj-jefferson-stratford 181
+  nj-jefferson-washington-township 181
   nj-monmouth 181
   nj-penn-princeton 173
   nj-rwj-somerset 171
+  nj-virtua-mount-holly 149
   nj-bayshore 148
   nj-university-hospital-newark 145
   nj-st-lukes-warren 144
   nj-capital-hopewell 139
   nj-southern-ocean 132
+  nj-virtua-lourdes 125
   nj-old-bridge 120
   nj-raritan-bay 120
   nj-hackettstown 110
@@ -40,6 +48,7 @@ Hospitals with a list: 51 | surgeons in all lists: 7297
   nj-jersey-city-medical-center 97
   nj-monmouth-southern 93
   nj-rwj-hamilton 90
+  nj-virtua-willingboro 87
   nj-pascack-valley 80
   nj-mountainside 77
   nj-saint-peters 71
