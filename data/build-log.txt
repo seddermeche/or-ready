@@ -1,8 +1,4 @@
-Clinicians at mapped hospitals: 27218 | already looked up: 25601 | to look up now: 1617
-Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
-Downloaded 1.13 GB
-Filled from the bulk NPI file: 1617
-Left for the NPI Registry API: 0
+Clinicians at mapped hospitals: 27218 | already looked up: 27218 | to look up now: 0
 Hospitals with a list: 68 | surgeons in all lists: 9815
   nj-morristown 432
   nj-hackensack-umc 367
