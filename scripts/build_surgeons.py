@@ -8,8 +8,10 @@ Inputs (on the data-build branch):
                          (data.cms.gov): which clinicians list which hospital.
   data/npi-cache.json    Specialty lookups already done, so each clinician is looked up once.
 
-For each new clinician this reads the name and primary specialty from Medicare's public
-NPI Registry API (npiregistry.cms.hhs.gov), identified as OR Ready. It keeps only surgeons
+For each new clinician this reads the name and primary specialty from Medicare's public NPI
+Registry: first from the monthly full NPI file CMS publishes for bulk use (download.cms.gov/nppes),
+then, for anyone not found there, from the NPI Registry API (npiregistry.cms.hhs.gov). Both are
+identified as OR Ready. It keeps only surgeons
 and writes data/surgeons/<hospital id>.json plus data/surgeons/index.json (name, credential,
 specialty only; no addresses or phone numbers).
 
@@ -18,19 +20,25 @@ to data/run.txt to continue. If the registry refuses the requests, the script st
 """
 import csv
 import datetime
+import io
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 API = 'https://npiregistry.cms.hhs.gov/api/?version=2.1&number='
 HEADERS = {'User-Agent': 'OR-Ready-data-build/1.0 (+https://github.com/seddermeche/or-ready)'}
 BUDGET = 320 * 60
 PAUSE = 0.3
 CACHE = 'data/npi-cache.json'
+NPPES_PAGE = 'https://download.cms.gov/nppes/NPI_Files.html'
+NPPES_BASE = 'https://download.cms.gov/nppes/'
+WORKERS = 3
 OUT = 'data/surgeons'
 
 # Provider taxonomy code -> OR Ready specialty. Exact codes first, then code families.
@@ -104,6 +112,58 @@ def lookup(npi):
     return 'error'
 
 
+def fill_from_bulk(needed, cache):
+    """Look up everyone in `needed` in the monthly full NPI file. Returns how many were filled."""
+    req = urllib.request.Request(NPPES_PAGE, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        page = r.read().decode('utf-8', 'replace')
+    names = re.findall(r'(NPPES_Data_Dissemination_[A-Za-z]+_\d{4}(?:_V2)?\.zip)', page)
+    if not names:
+        print('Bulk NPI file: no monthly file found on the NPPES page.')
+        return 0
+    name = names[-1]
+    path = '/tmp/' + name
+    print('Bulk NPI file:', name)
+    req = urllib.request.Request(NPPES_BASE + name, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=600) as r, open(path, 'wb') as out:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            out.write(chunk)
+    print('Downloaded', round(os.path.getsize(path) / 1e9, 2), 'GB')
+    filled = 0
+    with zipfile.ZipFile(path) as z:
+        main = [n for n in z.namelist() if re.match(r'npidata_pfile_.*\.csv$', os.path.basename(n)) and 'fileheader' not in n.lower()]
+        if not main:
+            print('Bulk NPI file: no npidata file inside.')
+            return 0
+        with z.open(main[0]) as raw:
+            rows = csv.reader(io.TextIOWrapper(raw, encoding='utf-8', errors='replace', newline=''))
+            head = next(rows)
+            col = {h: i for i, h in enumerate(head)}
+            i_npi = col['NPI']
+            i_last = col['Provider Last Name (Legal Name)']
+            i_first = col['Provider First Name']
+            i_cred = col['Provider Credential Text']
+            codes = [(col['Healthcare Provider Taxonomy Code_%d' % k], col['Healthcare Provider Primary Taxonomy Switch_%d' % k]) for k in range(1, 16)]
+            for row in rows:
+                npi = row[i_npi]
+                if npi not in needed:
+                    continue
+                code = ''
+                for ci, si in codes:
+                    if row[ci] and row[si] == 'Y':
+                        code = row[ci]
+                        break
+                if not code:
+                    code = next((row[ci] for ci, si in codes if row[ci]), '')
+                cache[npi] = [code, row[i_first], row[i_last], row[i_cred]]
+                filled += 1
+    os.remove(path)
+    return filled
+
+
 def save_cache(cache):
     with open(CACHE, 'w') as f:
         json.dump(cache, f, separators=(',', ':'), sort_keys=True)
@@ -123,32 +183,61 @@ def main():
     todo = [npi for npi in sorted(at) if npi not in cache]
     print('Clinicians at mapped hospitals:', len(at), '| already looked up:', len(at) - len(todo), '| to look up now:', len(todo))
 
+    if todo:
+        try:
+            got = fill_from_bulk(set(todo), cache)
+            print('Filled from the bulk NPI file:', got)
+            save_cache(cache)
+        except Exception as e:  # fall back to the API below
+            print('Bulk NPI file not used:', e)
+        todo = [npi for npi in todo if npi not in cache]
+        print('Left for the NPI Registry API:', len(todo))
+
     start = time.time()
     stopped = ''
-    for i, npi in enumerate(todo):
-        if time.time() - start > BUDGET:
-            stopped = 'PAUSED: time budget used; push a change to data/run.txt to continue.'
-            break
-        try:
-            data = lookup(npi)
-        except Blocked as e:
-            stopped = 'STOPPED: the NPI Registry refused the requests (%s). Nothing else was tried.' % e
-            break
-        if data == 'error':
-            continue  # try again next run
-        results = (data or {}).get('results') or []
-        if results:
-            rec = results[0]
-            basic = rec.get('basic') or {}
-            taxes = rec.get('taxonomies') or []
-            primary = next((t for t in taxes if t.get('primary')), taxes[0] if taxes else {})
-            cache[npi] = [primary.get('code') or '', basic.get('first_name') or '', basic.get('last_name') or '', basic.get('credential') or '']
-        else:
-            cache[npi] = None
-        if (i + 1) % 500 == 0:
-            save_cache(cache)
-            print('looked up', i + 1, 'of', len(todo))
-        time.sleep(PAUSE)
+    lock = threading.Lock()
+    queue = list(todo)
+    done = [0]
+
+    def worker():
+        nonlocal stopped
+        while True:
+            with lock:
+                if stopped or not queue:
+                    return
+                if time.time() - start > BUDGET:
+                    stopped = 'PAUSED: time budget used; push a change to data/run.txt to continue.'
+                    return
+                npi = queue.pop(0)
+            try:
+                data = lookup(npi)
+            except Blocked as e:
+                with lock:
+                    stopped = 'STOPPED: the NPI Registry refused the requests (%s). Nothing else was tried.' % e
+                return
+            if data != 'error':
+                results = (data or {}).get('results') or []
+                if results:
+                    rec = results[0]
+                    basic = rec.get('basic') or {}
+                    taxes = rec.get('taxonomies') or []
+                    primary = next((t for t in taxes if t.get('primary')), taxes[0] if taxes else {})
+                    value = [primary.get('code') or '', basic.get('first_name') or '', basic.get('last_name') or '', basic.get('credential') or '']
+                else:
+                    value = None
+                with lock:
+                    cache[npi] = value
+                    done[0] += 1
+                    if done[0] % 500 == 0:
+                        save_cache(cache)
+                        print('looked up', done[0], 'of', len(todo))
+            time.sleep(PAUSE)
+
+    threads = [threading.Thread(target=worker) for _ in range(WORKERS)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
     save_cache(cache)
     if stopped:
         print(stopped)

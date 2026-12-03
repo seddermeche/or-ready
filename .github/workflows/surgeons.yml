@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: data-build   # start from the latest saved lists and lookups
       - name: Build the lists from Medicare data
         run: |
           mkdir -p data
