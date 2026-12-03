@@ -1,9 +1,9 @@
-Clinicians at mapped hospitals: 17073 | already looked up: 11003 | to look up now: 6070
+Clinicians at mapped hospitals: 21032 | already looked up: 17073 | to look up now: 3959
 Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
 Downloaded 1.13 GB
-Filled from the bulk NPI file: 6070
+Filled from the bulk NPI file: 3959
 Left for the NPI Registry API: 0
-Hospitals with a list: 38 | surgeons in all lists: 5542
+Hospitals with a list: 51 | surgeons in all lists: 7297
   nj-morristown 432
   nj-hackensack-umc 367
   nj-st-josephs-paterson 298
@@ -15,24 +15,37 @@ Hospitals with a list: 38 | surgeons in all lists: 5542
   nj-ocean-university 230
   nj-jfk 220
   nj-cooperman-barnabas 201
+  nj-riverview 201
   nj-holy-name 199
+  nj-centrastate 195
   nj-rwj-new-brunswick 195
   nj-chilton 189
   nj-community-toms-river 183
   nj-monmouth 181
+  nj-penn-princeton 173
+  nj-rwj-somerset 171
+  nj-bayshore 148
   nj-university-hospital-newark 145
+  nj-st-lukes-warren 144
+  nj-capital-hopewell 139
+  nj-southern-ocean 132
   nj-old-bridge 120
   nj-raritan-bay 120
+  nj-hackettstown 110
   nj-saint-clares-denville 108
   nj-saint-clares-dover 108
+  nj-newton 102
   nj-clara-maass 98
+  nj-hunterdon 98
   nj-jersey-city-medical-center 97
   nj-monmouth-southern 93
+  nj-rwj-hamilton 90
   nj-pascack-valley 80
   nj-mountainside 77
   nj-saint-peters 71
   nj-newark-beth-israel 68
   nj-rwj-rahway 67
+  nj-capital-regional 52
   nj-palisades-medical-center 47
   nj-trinitas 43
   nj-secaucus-university-hospital 38
