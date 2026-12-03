@@ -8,7 +8,7 @@ import * as S from './smart.js';
 import * as P from './print.js';
 import * as HL from './hospitals.js';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1360,7 +1360,7 @@ async function openSurgeonList(startHospitalId) {
     if (current && !ids.includes(current)) ids.unshift(current);
     put(chips, ids.map(id => {
       const on = id === current;
-      return h('button', { type: 'button', class: 'filter' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => { current = id; showHospital(); } }, icon('hospital'), HL.hospitalById(id).name);
+      return h('button', { type: 'button', class: 'filter' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => { current = id; showHospital(); } }, icon('hospital'), h('span', { class: 'filter-t' }, HL.hospitalById(id).name));
     }));
     chips.hidden = !ids.length;
   }
@@ -1388,10 +1388,16 @@ async function openSurgeonList(startHospitalId) {
   function paintList() {
     const here = dirLists.get(current) || [];
     const shown = here.filter(x => !q.trim() || matches(x.name + ' ' + x.specialty, q));
-    const others = (dirTogether[current] || []).map(id => HL.hospitalById(id)).filter(Boolean)
-      .map(x => x.name + (x.area ? ' (' + x.area.split(',')[0] + ')' : ''));
-    info.textContent = plural(here.length, 'surgeon') + ' at ' + HL.hospitalById(current).name + '. Tap Add for the ones you work with, then fill in their preferences.'
-      + (others.length ? ' Medicare lists this hospital together with ' + listJoin(others) + ', so their surgeons are here too.' : '');
+    const me = HL.hospitalById(current);
+    const sharers = (dirTogether[current] || []).map(id => HL.hospitalById(id)).filter(Boolean);
+    const sameSystem = me.system && sharers.every(x => x.system === me.system);
+    let shared = '';
+    if (sharers.length >= 3 && sameSystem) {
+      shared = ' Medicare lists this hospital together with ' + sharers.length + ' other ' + me.system + ' campuses, so their surgeons are here too.';
+    } else if (sharers.length) {
+      shared = ' Medicare lists this hospital together with ' + listJoin(sharers.map(x => x.name + (x.area ? ' (' + x.area.split(',')[0] + ')' : ''))) + ', so their surgeons are here too.';
+    }
+    info.textContent = plural(here.length, 'surgeon') + ' at ' + me.name + '. Tap Add for the ones you work with, then fill in their preferences.' + shared;
     // Grouped by specialty, A to Z by last name.
     const groups = new Map();
     for (const x of shown) { if (!groups.has(x.specialty)) groups.set(x.specialty, []); groups.get(x.specialty).push(x); }

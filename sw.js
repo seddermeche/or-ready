@@ -1,7 +1,7 @@
 // OR Ready service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v9';
+const VERSION = 'or-ready-v10';
 const FILES = [
   './',
   'index.html',

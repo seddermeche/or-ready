@@ -157,7 +157,9 @@ h1, h2, h3, p { margin: 0; }
 .filters { display: flex; gap: 8px; overflow-x: auto; margin-inline: calc(-1 * var(--gutter-l)) calc(-1 * var(--gutter-r)); padding-inline: var(--gutter-l) var(--gutter-r); padding-bottom: 2px; scrollbar-width: none; }
 .filters::-webkit-scrollbar { display: none; }
 .filter { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--ink); font-weight: 700; font-size: 14px; cursor: pointer; }
-.filter .ic { width: 16px; height: 16px; color: var(--ink-2); }
+.filter .ic { width: 16px; height: 16px; color: var(--ink-2); flex: none; }
+.filter { max-width: 85vw; }
+.filter-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .filter.on .ic { color: var(--bg); }
 
