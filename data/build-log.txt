@@ -1,6 +1,4 @@
-Clinicians at mapped hospitals: 1307 | already looked up: 0 | to look up now: 1307
-looked up 500 of 1307
-looked up 1000 of 1307
+Clinicians at mapped hospitals: 1307 | already looked up: 1307 | to look up now: 0
 Hospitals with a list: 5 | surgeons in all lists: 234
   nj-jersey-city-medical-center 97
   nj-palisades-medical-center 47
