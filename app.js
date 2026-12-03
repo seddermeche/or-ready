@@ -8,7 +8,7 @@ import * as S from './smart.js';
 import * as P from './print.js';
 import * as HL from './hospitals.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -521,8 +521,8 @@ function homeLists() {
     rows.push(surgeonRow(id, s));
   }
   out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, 'Surgeons · ' + all.length), h('div', { class: 'list' }, rows)));
-  const dir = directoryNow();
-  if (dir && dir.length) {
+  const dir = homeDirectory();
+  if (dir && dir.count) {
     out.push(h('button', { class: 'btn btn-quiet btn-block dir-open', type: 'button', onclick: () => openSurgeonList() }, icon('layers'), 'Add from the hospital surgeon list'));
   }
   return out;
@@ -537,13 +537,14 @@ function emptyHome() {
     h('p', { class: 'empty-s' }, 'Add a surgeon, then a card for each procedure. Start from a standard card and change only what’s different.'),
     h('div', { class: 'empty-actions' },
       h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openSurgeonSheet(null) }, icon('plus'), 'Add your first surgeon'),
-      directoryNow() && directory.length ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openSurgeonList() }, icon('layers'), 'Pick from the hospital surgeon list') : null,
+      (homeDirectory() || {}).count ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openSurgeonList() }, icon('layers'), 'Pick from the hospital surgeon list') : null,
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: addSamples }, 'See sample cards')));
 }
 // Names from the hospital surgeon list that match the search and aren't on your cards yet.
 function directoryMatches(q) {
-  if (!directoryNow()) return null;
-  const found = searchDirectory(q, '', 5).filter(x => !surgeonFromDirectory(x));
+  const dir = homeDirectory();
+  if (!dir) return null;
+  const found = searchDirectory(q, '', 5, dir.pool).filter(x => !surgeonFromDirectory(x));
   if (!found.length) return null;
   return h('section', { class: 'stack' },
     h('h2', { class: 'sec-h' }, 'From the hospital surgeon list'),
@@ -1208,38 +1209,84 @@ function hospitalField(value, onPick) {
 }
 
 /* ---------- Surgeon names from Medicare's public data ---------- */
-// data/surgeons.json: surgeons at a few hospitals (names, specialty, hospital only).
-// People add the preferences themselves.
-let directory = null;
-let directoryJob = null;
-let directoryMissing = false;   // no list published yet: don't ask again until the app reloads
-function loadDirectory() {
-  if (directory) return Promise.resolve(directory);
-  if (directoryMissing) return Promise.resolve(null);
-  if (!directoryJob) {
-    directoryJob = fetch('data/surgeons.json')
-      .then(r => {
-        if (r.status === 404) directoryMissing = true;
-        return r.ok ? r.json() : null;
-      })
+// data/surgeons/index.json says which hospitals have a surgeon list and how many names each has.
+// Each hospital's names (name, credential, specialty) are in data/surgeons/<hospital id>.json
+// and load only when needed. People add the preferences themselves.
+let dirIndex = null;          // { hospital id: number of surgeons }
+let dirBuilt = '';
+let dirIndexJob = null;
+let dirMissing = false;       // nothing published: don't ask again until the app reloads
+const dirLists = new Map();   // hospital id -> [surgeon]
+const dirJobs = new Map();
+const dirFailed = new Set();  // lists that didn't load this session
+function loadDirIndex() {
+  if (dirIndex) return Promise.resolve(dirIndex);
+  if (dirMissing) return Promise.resolve(null);
+  if (!dirIndexJob) {
+    dirIndexJob = fetch('data/surgeons/index.json')
+      .then(r => { if (r.status === 404) dirMissing = true; return r.ok ? r.json() : null; })
       .then(d => {
-        if (!d || !Array.isArray(d.surgeons)) return null;
-        directory = d.surgeons.map(x => Object.assign({}, x, { _f: HL.fold(x.name.replace(/^dr\.?\s+/i, '')) }));
-        directory.built = d.built || '';
-        return directory;
+        if (!d || !d.hospitals) return null;
+        dirIndex = d.hospitals;
+        dirBuilt = d.built || '';
+        return dirIndex;
       })
       .catch(() => null);
-    directoryJob.then(d => { if (!d) directoryJob = null; });
+    dirIndexJob.then(d => { if (!d) dirIndexJob = null; });
   }
-  return directoryJob;
+  return dirIndexJob;
+}
+function hasList(hid) { return !!(dirIndex && hid && dirIndex[hid]); }
+function loadDirList(hid) {
+  if (dirLists.has(hid)) return Promise.resolve(dirLists.get(hid));
+  if (!hasList(hid)) return Promise.resolve(null);
+  if (!dirJobs.has(hid)) {
+    dirJobs.set(hid, fetch('data/surgeons/' + hid + '.json')
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then(d => {
+        dirJobs.delete(hid);
+        if (!d || !Array.isArray(d.surgeons)) { dirFailed.add(hid); return null; }
+        dirFailed.delete(hid);
+        const list = d.surgeons.map(x => Object.assign({}, x, { hospitals: [hid], _f: HL.fold(x.name.replace(/^dr\.?\s+/i, '')) }));
+        dirLists.set(hid, list);
+        return list;
+      }));
+  }
+  return dirJobs.get(hid);
+}
+// Loads these hospitals' lists in the background; then() runs once something new arrives.
+function ensureDirLists(hids, then) {
+  const need = hids.filter(hid => hasList(hid) && !dirLists.has(hid) && !dirFailed.has(hid));
+  if (!need.length) return;
+  Promise.all(need.map(loadDirList)).then(r => { if (r.some(Boolean) && then) then(); });
+}
+// Hospitals whose lists are worth searching: yours, plus one more (like the one in the form).
+function dirHospitalsFor(extra) {
+  const hids = new Set([...myHospitalIds()].filter(hasList));
+  if (hasList(extra)) hids.add(extra);
+  return [...hids];
+}
+// Everyone on the loaded lists for these hospitals, one entry per person.
+function dirPool(hids) {
+  const byKey = new Map();
+  for (const hid of hids) {
+    for (const x of dirLists.get(hid) || []) {
+      const k = x.npi || x.name;
+      const have = byKey.get(k);
+      if (have) { if (!have.hospitals.includes(hid)) have.hospitals.push(hid); }
+      else byKey.set(k, Object.assign({}, x, { hospitals: [hid] }));
+    }
+  }
+  return [...byKey.values()];
 }
 function dirHospitalNames(x) { return x.hospitals.map(id => (HL.hospitalById(id) || {}).name).filter(Boolean); }
-function searchDirectory(text, hospitalId, limit) {
+function searchDirectory(text, hospitalId, limit, pool) {
   const q = HL.fold(String(text || '').replace(/^\s*dr\.?\s*/i, ''));
-  if (!directory || q.length < 2) return [];
+  if (q.length < 2 || !pool || !pool.length) return [];
   const tokens = q.split(' ');
   const out = [];
-  for (const x of directory) {
+  for (const x of pool) {
     const words = x._f.split(' ');
     if (!tokens.every(t => words.some(w => w.startsWith(t)))) continue;
     let score = 0;
@@ -1274,26 +1321,29 @@ async function addFromDirectory(x, hospitalId) {
 }
 // Browse the surgeons at a hospital and add the ones you work with, one tap each.
 async function openSurgeonList(startHospitalId) {
-  const dir = await loadDirectory();
-  if (!dir || !dir.length) { toast('The surgeon list didn’t load. Connect to the internet once and try again.', true); return; }
-  const mine = myHospitalIds();
-  const ids = [...new Set(dir.flatMap(x => x.hospitals))]
-    .filter(id => HL.hospitalById(id))
-    .sort((a, b) => (mine.has(b) - mine.has(a)) || HL.hospitalById(a).name.localeCompare(HL.hospitalById(b).name));
-  let current = ids.includes(startHospitalId) ? startHospitalId : ids[0];
+  const index = await loadDirIndex();
+  if (!index) { toast('The surgeon list didn’t load. Connect to the internet once and try again.', true); return; }
+  const listed = Object.keys(index).filter(id => HL.hospitalById(id));
+  const mine = [...myHospitalIds()].filter(hasList);
+  let current = hasList(startHospitalId) ? startHospitalId : (mine[0] || '');
   let q = '';
+  const find = h('input', { class: 'input', type: 'search', placeholder: 'Find a hospital, e.g. Hackensack', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find a hospital' });
+  const findBox = suggestBox(find,
+    text => HL.searchHospitals(text, 8, myHospitalIds()).filter(x => hasList(x.id)),
+    x => [h('span', { class: 'sg-t' }, x.name), h('span', { class: 'sg-s' }, [x.area, plural(index[x.id], 'surgeon')].join(' · '))],
+    x => { current = x.id; find.value = ''; find.blur(); showHospital(); });
   const chips = h('div', { class: 'filters', role: 'group', 'aria-label': 'Hospital' });
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Search a name or specialty', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Search the surgeon list' });
   const info = h('p', { class: 'hint' });
   const list = h('div', { class: 'dir' });
-  search.addEventListener('input', () => { q = search.value; paint(); });
+  search.addEventListener('input', () => { q = search.value; paintList(); });
   function row(x) {
     const sid = surgeonFromDirectory(x);
     const btn = sid
       ? h('button', { class: 'btn btn-quiet btn-sm dir-btn', type: 'button', onclick: () => { ctl.close(false); go({ name: 'surgeon', id: sid }); } }, icon('check'), 'Open')
       : h('button', { class: 'btn btn-primary btn-sm dir-btn', type: 'button', 'aria-label': 'Add ' + x.name, onclick: async () => {
         btn.disabled = true;
-        try { await addFromDirectory(x, current); paint(); toast(x.name + ' added'); }
+        try { await addFromDirectory(x, current); paintList(); toast(x.name + ' added'); }
         catch (e) { btn.disabled = false; toast(saveError(), true); }
       } }, icon('plus'), 'Add');
     return h('div', { class: 'dir-row' },
@@ -1302,12 +1352,38 @@ async function openSurgeonList(startHospitalId) {
         h('span', { class: 'row-sub' }, [x.specialty, x.cred].filter(Boolean).join(' · '))),
       btn);
   }
-  function paint() {
+  function paintChips() {
+    const ids = mine.slice();
+    if (current && !ids.includes(current)) ids.unshift(current);
     put(chips, ids.map(id => {
       const on = id === current;
-      return h('button', { type: 'button', class: 'filter' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => { current = id; paint(); } }, icon('hospital'), HL.hospitalById(id).name);
+      return h('button', { type: 'button', class: 'filter' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => { current = id; showHospital(); } }, icon('hospital'), HL.hospitalById(id).name);
     }));
-    const here = dir.filter(x => x.hospitals.includes(current));
+    chips.hidden = !ids.length;
+  }
+  function showHospital() {
+    paintChips();
+    q = '';
+    search.value = '';
+    if (!current) {
+      search.hidden = true;
+      info.textContent = 'Type a hospital above to see its surgeons. ' + listed.length + ' hospitals have a list so far.';
+      put(list);
+      return;
+    }
+    search.hidden = false;
+    if (dirLists.has(current)) { paintList(); return; }
+    info.textContent = 'Loading the surgeons at ' + HL.hospitalById(current).name + '…';
+    put(list);
+    const want = current;
+    loadDirList(want).then(l => {
+      if (want !== current) return;
+      if (!l) { info.textContent = 'This list didn’t load. Check your connection and try again.'; return; }
+      paintList();
+    });
+  }
+  function paintList() {
+    const here = dirLists.get(current) || [];
     const shown = here.filter(x => !q.trim() || matches(x.name + ' ' + x.specialty, q));
     info.textContent = plural(here.length, 'surgeon') + ' at ' + HL.hospitalById(current).name + '. Tap Add for the ones you work with, then fill in their preferences.';
     // Grouped by specialty, A to Z by last name.
@@ -1321,17 +1397,22 @@ async function openSurgeonList(startHospitalId) {
     put(list, kids.length ? h('div', { class: 'list' }, kids) : h('p', { class: 'empty-s' }, 'No one matches “' + q.trim() + '”.'));
   }
   const body = h('div', { class: 'form' },
-    h('section', { class: 'group' }, chips, search, info),
+    h('section', { class: 'group' }, find, findBox, chips, search, info),
     list,
-    h('p', { class: 'hint dir-source' }, icon('info'), 'Names come from Medicare’s public list of doctors and the hospitals they work at' + (dir.built ? ' (updated ' + shortDate(dir.built + 'T12:00:00') + ')' : '') + '. Someone missing? Add them with Add surgeon.'));
-  paint();
+    h('p', { class: 'hint dir-source' }, icon('info'), 'Names come from Medicare’s public list of doctors and the hospitals they work at' + (dirBuilt ? ' (updated ' + shortDate(dirBuilt + 'T12:00:00') + ')' : '') + '. Someone missing? Add them with Add surgeon.'));
+  showHospital();
   const ctl = openSheet({ title: 'Surgeon list', body, viewOnly: true });
 }
-// Loads the list in the background and repaints home when it arrives.
-function directoryNow() {
-  if (directory) return directory;
-  loadDirectory().then(d => { if (d && state.view.name === 'home') paintHome(); });
-  return null;
+// What home needs: whether there's a list, and the names at your hospitals for search.
+// Loads them in the background and repaints home when they arrive.
+function homeDirectory() {
+  if (!dirIndex) {
+    loadDirIndex().then(d => { if (d && state.view.name === 'home') paintHome(); });
+    return null;
+  }
+  const hids = dirHospitalsFor('');
+  ensureDirLists(hids, () => { if (state.view.name === 'home') paintHome(); });
+  return { count: Object.keys(dirIndex).length, pool: dirPool(hids) };
 }
 
 /* ---------- Surgeon form ---------- */
@@ -1346,9 +1427,11 @@ function openSurgeonSheet(id, prefillName, scrollKey) {
   const hospInput = hospField.querySelector('input');
   // Typing a name suggests surgeons from the hospital list; picking one fills specialty and hospital.
   let picked = s.npi ? { npi: s.npi, name: s.name } : null;
-  loadDirectory();
+  const formHospital = () => (HL.findHospital(hospInput.value) || {}).id || '';
+  loadDirIndex().then(() => ensureDirLists(dirHospitalsFor(formHospital())));
+  hospInput.addEventListener('input', () => ensureDirLists(dirHospitalsFor(formHospital())));
   nameInput.after(suggestBox(nameInput,
-    text => searchDirectory(text, (HL.findHospital(hospInput.value) || {}).id, 6).filter(x => x.name !== nameInput.value.trim()),
+    text => searchDirectory(text, formHospital(), 6, dirPool(dirHospitalsFor(formHospital()))).filter(x => x.name !== nameInput.value.trim()),
     x => [h('span', { class: 'sg-t' }, x.name), h('span', { class: 'sg-s' }, [x.specialty, dirHospitalNames(x).join(', ')].filter(Boolean).join(' · '))],
     x => {
       setField(nameInput, x.name);

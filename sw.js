@@ -1,7 +1,7 @@
 // OR Ready service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v6';
+const VERSION = 'or-ready-v7';
 const FILES = [
   './',
   'index.html',
@@ -12,7 +12,7 @@ const FILES = [
   'smart.js',
   'print.js',
   'hospitals.js',
-  'data/surgeons.json',
+  'data/surgeons/index.json',
   'vendor/jspdf.umd.min.js',
   'manifest.webmanifest',
   'fonts/archivo-latin-standard-normal.woff2',
@@ -44,6 +44,14 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
     event.respondWith(caches.match('index.html').then(hit => hit || fetch(req)).catch(() => caches.match('index.html')));
+    return;
+  }
+  // Each hospital's surgeon list is saved the first time it's opened, so it works offline after that.
+  if (url.pathname.includes('/data/surgeons/')) {
+    event.respondWith(caches.open(VERSION).then(cache => cache.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    }))));
     return;
   }
   event.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req)));
