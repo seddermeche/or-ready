@@ -441,6 +441,29 @@ textarea.input { resize: vertical; min-height: 84px; }
 .toast { position: fixed; z-index: 40; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: max-content; max-width: min(420px, calc(100vw - 32px)); padding: 12px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 700; text-align: center; box-shadow: var(--shadow); }
 .toast.is-error { background: var(--stop); color: var(--stop-ink); }
 
+/* Suggestions under a field (hospitals, surgeon names) */
+.sg { display: flex; flex-direction: column; margin-top: -2px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 18px rgba(15, 31, 27, .10); overflow: hidden; }
+.sg[hidden] { display: none; }
+.sg-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 54px; padding: 9px 14px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.sg-row:first-child { border-top: 0; }
+.sg-row:hover, .sg-row:focus-visible { background: var(--bg); }
+.sg-row:active { background: var(--accent-soft); }
+.sg-t { font-weight: 700; font-size: 16px; line-height: 1.25; }
+.sg-s { color: var(--ink-2); font-size: 14px; line-height: 1.3; }
+.sg-pick { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 14px; }
+.sg-pick[hidden] { display: none; }
+.sg-pick .ic { flex: none; width: 16px; height: 16px; color: var(--accent); }
+
+/* Hospital surgeon list */
+.dir-row { display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 9px 12px 9px 14px; border-top: 1px solid var(--line); }
+.dir-row:first-child, .letter + .dir-row { border-top: 0; }
+.dir-name { font-family: var(--font-display); font-weight: 650; font-stretch: 104%; font-size: 17px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-btn { flex: none; }
+.dir-btn .ic { width: 16px; height: 16px; }
+.dir-open { margin-top: 2px; }
+.dir-source { display: flex; align-items: flex-start; gap: 8px; }
+.dir-source .ic { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--ink-3); }
+
 /* Print sheet */
 .print-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .print-actions .btn { flex: 1 1 140px; }
