@@ -1,7 +1,20 @@
-Clinicians at mapped hospitals: 1307 | already looked up: 1307 | to look up now: 0
-Hospitals with a list: 5 | surgeons in all lists: 234
+Clinicians at mapped hospitals: 7088 | already looked up: 1307 | to look up now: 5781
+Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
+Downloaded 1.13 GB
+Filled from the bulk NPI file: 5781
+Left for the NPI Registry API: 0
+Hospitals with a list: 14 | surgeons in all lists: 1792
+  nj-hackensack-umc 367
+  nj-valley 251
+  nj-englewood 233
+  nj-cooperman-barnabas 201
+  nj-holy-name 199
+  nj-university-hospital-newark 145
   nj-jersey-city-medical-center 97
+  nj-pascack-valley 80
+  nj-newark-beth-israel 68
   nj-palisades-medical-center 47
   nj-secaucus-university-hospital 38
   nj-bayonne-university-hospital 30
   nj-hoboken-university-hospital 22
+  nj-bergen-new-bridge 14
