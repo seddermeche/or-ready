@@ -1,0 +1,32 @@
+# Builds data/surgeons.json from Medicare's public files (see scripts/build_surgeons.py).
+# Runs when the script changes on the data-build branch, and the list can be refreshed
+# from the Actions tab with "Run workflow".
+name: Build surgeon list
+
+on:
+  push:
+    branches: [data-build]
+    paths: ['scripts/build_surgeons.py', '.github/workflows/surgeons.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the list from Medicare data
+        run: |
+          mkdir -p data
+          python3 scripts/build_surgeons.py > data/build-log.txt 2>&1 || echo "BUILD FAILED" >> data/build-log.txt
+      - name: Save the list
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/build-log.txt
+          if [ -f data/surgeons.json ]; then git add data/surgeons.json; fi
+          git commit -m "Surgeon list from Medicare data" || echo "No changes"
+          git push
