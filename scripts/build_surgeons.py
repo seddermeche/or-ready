@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Build OR Ready's surgeon name list from Medicare's public data.
+"""Build OR Ready's surgeon lists from Medicare's public data, one file per hospital.
 
-Input, data/hudson-npis.csv: the NPI and Medicare hospital ID (CCN) of every clinician that
-Medicare's public Facility Affiliation Data lists at our hospitals (from data.cms.gov).
-For each NPI this reads the clinician's name and primary specialty from Medicare's public
-NPI Registry API (npiregistry.cms.hhs.gov), keeps only surgeons, and writes
-data/surgeons.json: name, credential, specialty, hospital. No addresses or phone numbers.
+Inputs (on the data-build branch):
+  data/ccn-map.csv       Medicare hospital ID (CCN) -> OR Ready hospital id (see hospitals.js).
+                         A CCN can cover several campuses; each campus gets the same list.
+  data/affiliations.csv  npi,ccn pairs from Medicare's public Facility Affiliation Data
+                         (data.cms.gov): which clinicians list which hospital.
+  data/npi-cache.json    Specialty lookups already done, so each clinician is looked up once.
 
-Runs on GitHub (see .github/workflows/surgeons.yml). If the registry refuses the requests,
-the script stops and says so in data/build-log.txt.
+For each new clinician this reads the name and primary specialty from Medicare's public
+NPI Registry API (npiregistry.cms.hhs.gov), identified as OR Ready. It keeps only surgeons
+and writes data/surgeons/<hospital id>.json plus data/surgeons/index.json (name, credential,
+specialty only; no addresses or phone numbers).
+
+A run stops looking things up after BUDGET seconds so GitHub can save progress; push a change
+to data/run.txt to continue. If the registry refuses the requests, the script stops.
 """
 import csv
 import datetime
 import json
+import os
 import re
 import sys
 import time
@@ -21,15 +28,10 @@ import urllib.request
 
 API = 'https://npiregistry.cms.hhs.gov/api/?version=2.1&number='
 HEADERS = {'User-Agent': 'OR-Ready-data-build/1.0 (+https://github.com/seddermeche/or-ready)'}
-
-# Medicare hospital ID (CCN) -> OR Ready hospital id (see hospitals.js)
-HOSPITALS = {
-    '310040': 'nj-hoboken-university-hospital',
-    '310025': 'nj-bayonne-university-hospital',
-    '310118': 'nj-secaucus-university-hospital',
-    '310074': 'nj-jersey-city-medical-center',
-    '310003': 'nj-palisades-medical-center',
-}
+BUDGET = 320 * 60
+PAUSE = 0.3
+CACHE = 'data/npi-cache.json'
+OUT = 'data/surgeons'
 
 # Provider taxonomy code -> OR Ready specialty. Exact codes first, then code families.
 EXACT = {
@@ -73,6 +75,12 @@ def proper(s):
     return ''.join(out)
 
 
+def cred_of(raw):
+    raw = re.sub(r'[^A-Za-z]', '', (raw or '').upper())
+    m = re.match(r'(MD|DO|DPM|DMD|DDS)', raw)
+    return m.group(1) if m else raw[:6]
+
+
 class Blocked(Exception):
     pass
 
@@ -87,74 +95,100 @@ def lookup(npi):
             if e.code in (401, 403):
                 raise Blocked('HTTP %d' % e.code)
             if e.code == 429 or e.code >= 500:
-                time.sleep(10 * (attempt + 1))
+                time.sleep(15 * (attempt + 1))
                 continue
             return None
         except Exception as e:  # network hiccup
             print('retry', npi, e, file=sys.stderr)
             time.sleep(5 * (attempt + 1))
-    return None
+    return 'error'
+
+
+def save_cache(cache):
+    with open(CACHE, 'w') as f:
+        json.dump(cache, f, separators=(',', ':'), sort_keys=True)
 
 
 def main():
-    hospitals_of = {}
-    with open('data/hudson-npis.csv', newline='') as f:
+    campuses = {}
+    with open('data/ccn-map.csv', newline='') as f:
         for row in csv.DictReader(f):
-            if row['ccn'] in HOSPITALS:
-                hospitals_of.setdefault(row['npi'], set()).add(HOSPITALS[row['ccn']])
-    print('Clinicians to look up:', len(hospitals_of))
+            campuses.setdefault(row['ccn'].strip().upper(), []).append(row['hospital'].strip())
+    at = {}  # npi -> set of hospital ids
+    with open('data/affiliations.csv', newline='') as f:
+        for row in csv.DictReader(f):
+            for hid in campuses.get(row['ccn'].strip().upper(), []):
+                at.setdefault(row['npi'].strip(), set()).add(hid)
+    cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
+    todo = [npi for npi in sorted(at) if npi not in cache]
+    print('Clinicians at mapped hospitals:', len(at), '| already looked up:', len(at) - len(todo), '| to look up now:', len(todo))
 
-    surgeons, not_found, other = [], 0, 0
-    for i, npi in enumerate(sorted(hospitals_of)):
+    start = time.time()
+    stopped = ''
+    for i, npi in enumerate(todo):
+        if time.time() - start > BUDGET:
+            stopped = 'PAUSED: time budget used; push a change to data/run.txt to continue.'
+            break
         try:
             data = lookup(npi)
         except Blocked as e:
-            print('STOPPED: the NPI Registry refused the requests (%s). Nothing else was tried.' % e)
-            sys.exit(0)
-        time.sleep(0.25)
+            stopped = 'STOPPED: the NPI Registry refused the requests (%s). Nothing else was tried.' % e
+            break
+        if data == 'error':
+            continue  # try again next run
         results = (data or {}).get('results') or []
-        if not results:
-            not_found += 1
-            continue
-        rec = results[0]
-        basic = rec.get('basic') or {}
-        taxes = rec.get('taxonomies') or []
-        primary = next((t for t in taxes if t.get('primary')), taxes[0] if taxes else {})
-        specialty = specialty_for(primary.get('code'))
-        if not specialty:
-            other += 1
-            continue
-        first, last = proper(basic.get('first_name')), proper(basic.get('last_name'))
-        if not last:
-            continue
-        surgeons.append({
-            'npi': npi,
-            'name': 'Dr. ' + ' '.join(x for x in (first, last) if x),
-            'cred': re.sub(r'[^A-Za-z,]', '', basic.get('credential') or '').upper().split(',')[0],
-            'specialty': specialty,
-            'hospitals': sorted(hospitals_of[npi]),
-        })
-        if (i + 1) % 100 == 0:
-            print('looked up', i + 1)
+        if results:
+            rec = results[0]
+            basic = rec.get('basic') or {}
+            taxes = rec.get('taxonomies') or []
+            primary = next((t for t in taxes if t.get('primary')), taxes[0] if taxes else {})
+            cache[npi] = [primary.get('code') or '', basic.get('first_name') or '', basic.get('last_name') or '', basic.get('credential') or '']
+        else:
+            cache[npi] = None
+        if (i + 1) % 500 == 0:
+            save_cache(cache)
+            print('looked up', i + 1, 'of', len(todo))
+        time.sleep(PAUSE)
+    save_cache(cache)
+    if stopped:
+        print(stopped)
 
-    surgeons.sort(key=lambda s: (s['name'].split(' ')[-1], s['name']))
-    counts = {}
-    for s in surgeons:
-        for h in s['hospitals']:
-            counts.setdefault(h, {}).setdefault(s['specialty'], 0)
-            counts[h][s['specialty']] += 1
-    out = {
-        'source': 'Medicare public data: Facility Affiliation Data (data.cms.gov) and the NPI Registry (npiregistry.cms.hhs.gov)',
-        'built': datetime.date.today().isoformat(),
-        'hospitals': {v: k for k, v in HOSPITALS.items()},
-        'counts': counts,
-        'surgeons': surgeons,
-    }
-    with open('data/surgeons.json', 'w', encoding='utf-8') as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-    print('Surgeons kept:', len(surgeons), '| not surgeons:', other, '| not found:', not_found)
-    for h, c in sorted(counts.items()):
-        print(h, sum(c.values()), c)
+    # Write a list for each hospital whose clinicians have all been looked up.
+    by_hospital = {}
+    for npi, hids in at.items():
+        for hid in hids:
+            by_hospital.setdefault(hid, []).append(npi)
+    os.makedirs(OUT, exist_ok=True)
+    index = {}
+    waiting = []
+    built = datetime.date.today().isoformat()
+    for hid, npis in sorted(by_hospital.items()):
+        if any(npi not in cache for npi in npis):
+            waiting.append(hid)
+            continue
+        people = []
+        for npi in npis:
+            rec = cache.get(npi)
+            if not rec:
+                continue
+            code, first, last, cred = rec
+            spec = specialty_for(code)
+            if not spec or not last:
+                continue
+            people.append({'npi': npi, 'name': 'Dr. ' + ' '.join(x for x in (proper(first), proper(last)) if x), 'cred': cred_of(cred), 'specialty': spec})
+        people.sort(key=lambda s: (s['name'].split(' ')[-1], s['name']))
+        if people:
+            with open(os.path.join(OUT, hid + '.json'), 'w', encoding='utf-8') as f:
+                json.dump({'built': built, 'surgeons': people}, f, ensure_ascii=False, separators=(',', ':'))
+            index[hid] = len(people)
+    with open(os.path.join(OUT, 'index.json'), 'w', encoding='utf-8') as f:
+        json.dump({'source': 'Medicare public data: Facility Affiliation Data (data.cms.gov) and the NPI Registry (npiregistry.cms.hhs.gov)',
+                   'built': built, 'hospitals': index}, f, ensure_ascii=False, separators=(',', ':'))
+    print('Hospitals with a list:', len(index), '| surgeons in all lists:', sum(index.values()))
+    if waiting:
+        print('NOT FINISHED for', len(waiting), 'hospitals:', ', '.join(waiting[:20]))
+    for hid, n in sorted(index.items(), key=lambda kv: -kv[1]):
+        print(' ', hid, n)
 
 
 if __name__ == '__main__':
