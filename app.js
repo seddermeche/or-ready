@@ -8,7 +8,7 @@ import * as S from './smart.js';
 import * as P from './print.js';
 import * as HL from './hospitals.js';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -147,6 +147,7 @@ function hue(name) {
 }
 function lines(text) { return String(text || '').split(/\n+/).map(s => s.replace(/^[\s•\-–*]+/, '').trim()).filter(Boolean); }
 function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+function listJoin(items) { return items.length < 3 ? items.join(' and ') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]; }
 function newId() {
   try { return crypto.randomUUID().replace(/-/g, ''); }
   catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
@@ -1213,6 +1214,7 @@ function hospitalField(value, onPick) {
 // Each hospital's names (name, credential, specialty) are in data/surgeons/<hospital id>.json
 // and load only when needed. People add the preferences themselves.
 let dirIndex = null;          // { hospital id: number of surgeons }
+let dirTogether = {};         // { hospital id: [campuses Medicare reports with it] }
 let dirBuilt = '';
 let dirIndexJob = null;
 let dirMissing = false;       // nothing published: don't ask again until the app reloads
@@ -1228,6 +1230,7 @@ function loadDirIndex() {
       .then(d => {
         if (!d || !d.hospitals) return null;
         dirIndex = d.hospitals;
+        dirTogether = d.together || {};
         dirBuilt = d.built || '';
         return dirIndex;
       })
@@ -1385,7 +1388,10 @@ async function openSurgeonList(startHospitalId) {
   function paintList() {
     const here = dirLists.get(current) || [];
     const shown = here.filter(x => !q.trim() || matches(x.name + ' ' + x.specialty, q));
-    info.textContent = plural(here.length, 'surgeon') + ' at ' + HL.hospitalById(current).name + '. Tap Add for the ones you work with, then fill in their preferences.';
+    const others = (dirTogether[current] || []).map(id => HL.hospitalById(id)).filter(Boolean)
+      .map(x => x.name + (x.area ? ' (' + x.area.split(',')[0] + ')' : ''));
+    info.textContent = plural(here.length, 'surgeon') + ' at ' + HL.hospitalById(current).name + '. Tap Add for the ones you work with, then fill in their preferences.'
+      + (others.length ? ' Medicare lists this hospital together with ' + listJoin(others) + ', so their surgeons are here too.' : '');
     // Grouped by specialty, A to Z by last name.
     const groups = new Map();
     for (const x of shown) { if (!groups.has(x.specialty)) groups.set(x.specialty, []); groups.get(x.specialty).push(x); }
