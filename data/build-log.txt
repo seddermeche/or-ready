@@ -1,20 +1,31 @@
-Clinicians at mapped hospitals: 7088 | already looked up: 1307 | to look up now: 5781
+Clinicians at mapped hospitals: 11003 | already looked up: 7088 | to look up now: 3915
 Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
 Downloaded 1.13 GB
-Filled from the bulk NPI file: 5781
+Filled from the bulk NPI file: 3915
 Left for the NPI Registry API: 0
-Hospitals with a list: 14 | surgeons in all lists: 1792
+Hospitals with a list: 25 | surgeons in all lists: 3471
+  nj-morristown 432
   nj-hackensack-umc 367
+  nj-st-josephs-paterson 298
+  nj-st-josephs-wayne 298
   nj-valley 251
   nj-englewood 233
   nj-cooperman-barnabas 201
   nj-holy-name 199
+  nj-chilton 189
   nj-university-hospital-newark 145
+  nj-saint-clares-denville 108
+  nj-saint-clares-dover 108
+  nj-clara-maass 98
   nj-jersey-city-medical-center 97
   nj-pascack-valley 80
+  nj-mountainside 77
   nj-newark-beth-israel 68
   nj-palisades-medical-center 47
   nj-secaucus-university-hospital 38
+  nj-st-marys-passaic 34
   nj-bayonne-university-hospital 30
+  nj-saint-michaels 26
   nj-hoboken-university-hospital 22
   nj-bergen-new-bridge 14
+  nj-carewell 11
