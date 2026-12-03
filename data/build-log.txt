@@ -1,9 +1,9 @@
-Clinicians at mapped hospitals: 25601 | already looked up: 21032 | to look up now: 4569
+Clinicians at mapped hospitals: 27218 | already looked up: 25601 | to look up now: 1617
 Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
 Downloaded 1.13 GB
-Filled from the bulk NPI file: 4569
+Filled from the bulk NPI file: 1617
 Left for the NPI Registry API: 0
-Hospitals with a list: 60 | surgeons in all lists: 9024
+Hospitals with a list: 68 | surgeons in all lists: 9815
   nj-morristown 432
   nj-hackensack-umc 367
   nj-virtua-marlton 303
@@ -35,11 +35,16 @@ Hospitals with a list: 60 | surgeons in all lists: 9024
   nj-university-hospital-newark 145
   nj-st-lukes-warren 144
   nj-capital-hopewell 139
+  nj-inspira-vineland 136
   nj-southern-ocean 132
+  nj-inspira-elmer 129
+  nj-inspira-mullica-hill 129
   nj-virtua-lourdes 125
   nj-old-bridge 120
   nj-raritan-bay 120
   nj-hackettstown 110
+  nj-atlanticare-city 109
+  nj-atlanticare-mainland 109
   nj-saint-clares-denville 108
   nj-saint-clares-dover 108
   nj-newton 102
@@ -48,9 +53,11 @@ Hospitals with a list: 60 | surgeons in all lists: 9024
   nj-jersey-city-medical-center 97
   nj-monmouth-southern 93
   nj-rwj-hamilton 90
+  nj-cooper-cape 89
   nj-virtua-willingboro 87
   nj-pascack-valley 80
   nj-mountainside 77
+  nj-shore 74
   nj-saint-peters 71
   nj-newark-beth-israel 68
   nj-rwj-rahway 67
@@ -62,5 +69,6 @@ Hospitals with a list: 60 | surgeons in all lists: 9024
   nj-bayonne-university-hospital 30
   nj-saint-michaels 26
   nj-hoboken-university-hospital 22
+  nj-deborah 16
   nj-bergen-new-bridge 14
   nj-carewell 11
