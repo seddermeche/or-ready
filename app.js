@@ -8,7 +8,7 @@ import * as S from './smart.js';
 import * as P from './print.js';
 import * as HL from './hospitals.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
