@@ -1,9 +1,9 @@
-Clinicians at mapped hospitals: 39758 | already looked up: 27218 | to look up now: 12540
+Clinicians at mapped hospitals: 42387 | already looked up: 39758 | to look up now: 2629
 Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
 Downloaded 1.13 GB
-Filled from the bulk NPI file: 12540
+Filled from the bulk NPI file: 2629
 Left for the NPI Registry API: 0
-Hospitals with a list: 83 | surgeons in all lists: 19419
+Hospitals with a list: 90 | surgeons in all lists: 20586
   ny-nyu-brooklyn 803
   ny-nyu-long-island 803
   ny-nyu-orthopedic 803
@@ -27,6 +27,8 @@ Hospitals with a list: 83 | surgeons in all lists: 19419
   nj-jersey-shore 290
   nj-overlook 258
   nj-valley 251
+  ny-lenox-hill 243
+  ny-northwell-greenwich-village 243
   nj-englewood 233
   nj-ocean-university 230
   nj-jfk 220
@@ -45,8 +47,12 @@ Hospitals with a list: 83 | surgeons in all lists: 19419
   nj-penn-princeton 173
   nj-rwj-somerset 171
   ny-hss 171
+  ny-siuh-north 150
+  ny-siuh-south 150
   nj-virtua-mount-holly 149
   nj-bayshore 148
+  ny-mount-sinai-morningside 146
+  ny-mount-sinai-west 146
   nj-university-hospital-newark 145
   nj-st-lukes-warren 144
   nj-capital-hopewell 139
@@ -69,6 +75,7 @@ Hospitals with a list: 83 | surgeons in all lists: 19419
   nj-monmouth-southern 93
   nj-rwj-hamilton 90
   nj-cooper-cape 89
+  ny-bellevue 89
   nj-virtua-willingboro 87
   nj-pascack-valley 80
   nj-mountainside 77
