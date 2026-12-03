@@ -1,7 +1,25 @@
-Clinicians at mapped hospitals: 27218 | already looked up: 27218 | to look up now: 0
-Hospitals with a list: 68 | surgeons in all lists: 9815
+Clinicians at mapped hospitals: 39758 | already looked up: 27218 | to look up now: 12540
+Bulk NPI file: NPPES_Data_Dissemination_November_2026_V2.zip
+Downloaded 1.13 GB
+Filled from the bulk NPI file: 12540
+Left for the NPI Registry API: 0
+Hospitals with a list: 83 | surgeons in all lists: 19419
+  ny-nyu-brooklyn 803
+  ny-nyu-long-island 803
+  ny-nyu-orthopedic 803
+  ny-nyu-steinberg 803
+  ny-nyu-tisch 803
+  ny-nyp-allen 686
+  ny-nyp-brooklyn-methodist 686
+  ny-nyp-columbia 686
+  ny-nyp-koch 686
+  ny-nyp-lower-manhattan 686
+  ny-nyp-weill-cornell 686
+  ny-nyp-westchester 686
   nj-morristown 432
   nj-hackensack-umc 367
+  ny-mount-sinai 308
+  ny-mount-sinai-queens 308
   nj-virtua-marlton 303
   nj-virtua-voorhees 303
   nj-st-josephs-paterson 298
@@ -26,6 +44,7 @@ Hospitals with a list: 68 | surgeons in all lists: 9815
   nj-monmouth 181
   nj-penn-princeton 173
   nj-rwj-somerset 171
+  ny-hss 171
   nj-virtua-mount-holly 149
   nj-bayshore 148
   nj-university-hospital-newark 145
