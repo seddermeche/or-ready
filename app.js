@@ -12,7 +12,7 @@ import * as V from './voice.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -67,6 +67,10 @@ const state = {
   installDismissed: false,
   lastBackup: null,
   me: '',               // your name or initials, saved with each change you make
+  role: 'all',          // procedure cards shown for everyone, the scrub or the circulator
+  cases: {},            // 'YYYY-MM-DD' -> [{ id, pid, time, room }], your cases in order
+  caseNav: null,        // { day, idx } when a card was opened from My cases
+  casesEdit: false,
   online: navigator.onLine !== false,
   updateReady: null,    // a waiting service worker
   q: '',
@@ -128,6 +132,8 @@ const ICONS = {
   share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
   scissors: '<circle cx="6" cy="17.5" r="2.8"/><circle cx="6" cy="6.5" r="2.8"/><path d="M8.3 8.2 20 18M8.3 15.8 20 6"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9.5 9.5h.01M14.5 9.5h.01"/>',
@@ -256,10 +262,10 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup, me] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
-      store.getMeta('me', ''),
+      store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
@@ -267,6 +273,8 @@ async function boot() {
     state.installDismissed = !!dismissed;
     state.lastBackup = lastBackup;
     state.me = typeof me === 'string' ? me : '';
+    state.role = ['all', 'scrub', 'circ'].includes(role) ? role : 'all';
+    state.cases = cases && typeof cases === 'object' && !Array.isArray(cases) ? cases : {};
     state.storage = 'device';
   } catch (e) {
     state.storage = 'memory';
@@ -347,6 +355,7 @@ function urlFor(v) {
   if (v.name === 'surgeon') return '#s/' + encodeURIComponent(v.id);
   if (v.name === 'procedure') return '#p/' + encodeURIComponent(v.id);
   if (v.name === 'changes') return '#changes';
+  if (v.name === 'cases') return '#cases' + (v.day ? '/' + v.day : '');
   return location.pathname + location.search;
 }
 function parseRoute() {
@@ -357,6 +366,7 @@ function parseRoute() {
   if (kind === 's' && id) return { name: 'surgeon', id };
   if (kind === 'p' && id) return { name: 'procedure', id };
   if (kind === 'changes') return { name: 'changes' };
+  if (kind === 'cases') return { name: 'cases', day: /^\d{4}-\d{2}-\d{2}$/.test(id) ? id : '' };
   return { name: 'home' };
 }
 const scrollMemo = new Map();
@@ -406,6 +416,7 @@ function mount() {
   if (v.name === 'surgeon') { barSurgeon(); paintSurgeon(); }
   else if (v.name === 'procedure') { barProcedure(); paintProcedure(); }
   else if (v.name === 'changes') { barNav('Recent changes'); paintChanges(); }
+  else if (v.name === 'cases') { barNav('My cases'); paintCases(); }
   else { barHome(); paintHome(); }
   updateFab();
 }
@@ -419,6 +430,8 @@ function refresh() {
     barProcedure(); paintProcedure();
   } else if (v.name === 'changes') {
     paintChanges();
+  } else if (v.name === 'cases') {
+    paintCases();
   } else {
     paintHome();
   }
@@ -591,6 +604,8 @@ function hospitalFilter() {
 }
 function homeLists() {
   const out = [];
+  const cases = homeCases();
+  if (cases) out.push(cases);
   const recent = state.recents.map(id => [id, state.procedures.get(id)])
     .filter(([, p]) => p && state.surgeons.has(p.surgeonId))
     .filter(([, p]) => !state.hospital || norm(state.surgeons.get(p.surgeonId).hospital) === norm(state.hospital))
@@ -843,14 +858,17 @@ function paintProcedure() {
       h('p', null, h('strong', null, 'Check this card. '), 'Not usually used for ' + p.name + ': ', h('b', null, odd.join(', ')), '.'),
       canEdit() ? h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => openProcSheet(id) }, 'Review') : null)) : null;
 
+  // Scrub: what goes on the field. Circulator: the room, positioning, prep and equipment. Everyone: all of it.
+  const scrub = state.role === 'scrub', circ = state.role === 'circ';
   const sections = [
-    setupSection(p),
+    circ ? roomSection(s) : null,
+    setupSection(p, scrub ? ['dressings'] : null),
     pullSection('Trays & instruments', id, [['Trays', 'tray', p.trays], ['Must-have instruments', 'inst', p.instruments], ['Have in the room (hold)', 'hold', p.hold]]),
     implantsSection(p),
-    equipmentSection(p, id),
+    scrub ? null : equipmentSection(p, id),
     pullSection('Sutures & meds', id, [['Sutures', 'sut', p.sutures], ['Medications on the field', 'med', p.meds]]),
     specimenSection(p),
-    photosSection(p, id),
+    photosSection(p, id, state.role),
     p.notes ? h('section', { class: 'paper' }, part('Notes', h('p', { class: 'tips' }, p.notes))) : null,
   ];
   const missing = [
@@ -865,12 +883,14 @@ function paintProcedure() {
 
   put(inner,
     banners(),
+    caseNavBar(id),
     h('section', { class: 'proc-hero' },
       h('button', { class: 'by', type: 'button', onclick: () => go({ name: 'surgeon', id: p.surgeonId }) },
         avatar(s, 'xs'), h('span', null, [s.name, s.specialty].filter(Boolean).join(' · ') || 'Surgeon')),
       h('h1', { class: 'proc-name' }, p.name, p.sample ? ' ' : null, p.sample ? h('span', { class: 'tag' }, 'Sample') : null),
       quick.length ? h('div', { class: 'quick' }, quick) : null,
-      template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null),
+      template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null,
+      roleSwitch()),
     canEdit() && state.surgeons.has(p.surgeonId) ? h('div', { class: 'page-actions' },
       h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => openVoiceSheet(p.surgeonId, id) }, icon('mic'), 'Say what changed')) : null,
     recentCallout(sourcesForProcedure(id), () => openHistorySheet(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card'))),
@@ -893,10 +913,25 @@ function hasImplants(p) { return !!(p.vendor || p.system || p.sizes || p.repName
 function hasEquipment(p) { return !!(p.power || (p.cArm && p.cArm !== '') || p.tourniquet || p.tourniquetPressure || p.esu || lines(p.machines).length); }
 function hasSpecimen(p) { return !!(p.specimen || (p.specimenHandling && p.specimenHandling.length) || p.specimenNotes || p.countNote); }
 
-function setupSection(p) {
-  if (!hasSetup(p)) return null;
-  const rows = [['Positioning', p.positioning], ['Skin prep', p.prep], ['Dressings', p.dressings]].filter(r => r[1]);
+function setupSection(p, only) {
+  const rows = [['positioning', 'Positioning', p.positioning], ['prep', 'Skin prep', p.prep], ['dressings', 'Dressings', p.dressings]]
+    .filter(r => r[2] && (!only || only.includes(r[0]))).map(r => [r[1], r[2]]);
+  if (!rows.length) return null;
   return h('section', { class: 'paper' }, part('Setup', dl(rows)));
+}
+// For the circulator: how the surgeon likes the room, from their card.
+function roomSection(s) {
+  const rows = [['Temperature', s.roomTemp], ['Lighting', s.lighting], ['Music', s.music]].filter(r => r[1]);
+  return rows.length ? h('section', { class: 'paper' }, part('Room', dl(rows))) : null;
+}
+const ROLES = [['all', 'Everyone'], ['scrub', 'Scrub'], ['circ', 'Circulator']];
+function roleSwitch() {
+  return h('div', { class: 'role-seg', role: 'radiogroup', 'aria-label': 'Show this card for' },
+    h('span', { class: 'role-l' }, 'Show for'),
+    h('div', { class: 'role-opts' }, ROLES.map(([v, l]) => h('button', {
+      type: 'button', class: 'role-opt' + (state.role === v ? ' on' : ''), role: 'radio', 'aria-checked': state.role === v ? 'true' : 'false',
+      onclick: () => { if (state.role === v) return; state.role = v; store.setMeta('role', v); const y = window.scrollY; paintProcedure(); window.scrollTo(0, y); },
+    }, l))));
 }
 function pullSection(title, pid, groups) {
   const filled = groups.filter(g => lines(g[2]).length);
@@ -970,12 +1005,16 @@ function specimenSection(p) {
   if (p.specimenNotes) rows.push(['Notes', p.specimenNotes]);
   return h('section', { class: 'paper' }, part('Specimen', dl(rows)));
 }
-function photosSection(p, id) {
-  const photos = p.photos || [];
+// The scrub sees the back table and Mayo stand; the circulator the room and positioning. Unlabeled photos show for both.
+const ROLE_HIDES = { scrub: ['room', 'position'], circ: ['back-table', 'mayo'] };
+function photosSection(p, id, role) {
+  const all = p.photos || [];
+  const hide = ROLE_HIDES[role] || [];
+  const photos = all.filter(aid => !hide.includes((p.photoLabels || {})[aid]));
   if (!photos.length) return null;
   const labels = photos.map(aid => photoLabel(p, aid));
   return h('section', { class: 'stack' },
-    h('div', { class: 'stack-head' }, h('h2', { class: 'sec-h' }, 'Setup photos · ' + photos.length)),
+    h('div', { class: 'stack-head' }, h('h2', { class: 'sec-h' }, 'Setup photos · ' + (photos.length < all.length ? photos.length + ' of ' + all.length : photos.length))),
     h('div', { class: 'ph-grid' }, photos.map((aid, i) => h('button', { class: 'ph-view', type: 'button', 'aria-label': 'Open setup photo ' + (i + 1) + (labels[i] ? ', ' + labels[i] : ''), onclick: () => openLightbox(photos, i, labels) },
       photoImg(aid, labels[i] || 'Setup photo ' + (i + 1)),
       labels[i] ? h('span', { class: 'ph-cap', 'aria-hidden': 'true' }, labels[i]) : null))));
@@ -1470,6 +1509,169 @@ function openPasteSheet() {
       pasteBtn, area,
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => use(area.value) }, 'Add this card')));
   ctl = openSheet({ title: 'Add a shared card', body, viewOnly: true });
+}
+
+/* ---------- My cases: tomorrow's lineup, in order ---------- */
+// Only the card, the time and the room: never patient names or details.
+function dayIso(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + (offset || 0));
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function casesOn(day) { return (state.cases[day] || []).filter(c => state.procedures.has(c.pid) && state.surgeons.has(state.procedures.get(c.pid).surgeonId)); }
+function dayName(day) {
+  if (day === dayIso(0)) return 'Today';
+  if (day === dayIso(1)) return 'Tomorrow';
+  if (day === dayIso(-1)) return 'Yesterday';
+  try { return new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }); } catch (e) { return day; }
+}
+function fmtTime(t) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(t || '');
+  if (!m) return '';
+  try { return new Date(2000, 0, 1, Number(m[1]), Number(m[2])).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } catch (e) { return t; }
+}
+function defaultCaseDay() { return casesOn(dayIso(0)).length || new Date().getHours() < 12 ? dayIso(0) : dayIso(1); }
+async function saveCases(day, list) {
+  const keep = dayIso(-14);
+  const next = {};
+  for (const [d, l] of Object.entries(state.cases)) if (d >= keep && Array.isArray(l) && l.length) next[d] = l;
+  if (list.length) next[day] = list; else delete next[day];
+  state.cases = next;
+  await store.setMeta('cases', next);
+}
+function openCase(day, idx, replace) {
+  const c = casesOn(day)[idx];
+  if (!c) return;
+  state.caseNav = { day, idx };
+  const view = { name: 'procedure', id: c.pid };
+  if (replace) { history.replaceState(history.state, '', urlFor(view)); show(view, 0); }
+  else go(view);
+}
+function caseRow(day, c, i, n, compact) {
+  const p = state.procedures.get(c.pid);
+  const s = state.surgeons.get(p.surgeonId) || {};
+  const when = [fmtTime(c.time), c.room].filter(Boolean).join(' · ');
+  const main = h('span', { class: 'row-main' },
+    when ? h('span', { class: 'case-when' }, when) : null,
+    h('span', { class: 'row-title' }, h('span', { class: 't' }, p.name)),
+    h('span', { class: 'row-sub' }, [s.name, s.gloveSize ? 'Gloves ' + gloveText(s.gloveSize) : ''].filter(Boolean).join(' · ')));
+  const num = h('span', { class: 'case-num', 'aria-hidden': 'true' }, String(i + 1));
+  if (!compact && state.casesEdit) {
+    const list = () => casesOn(day).slice();
+    const move = async d => { const l = list(); const [x] = l.splice(i, 1); l.splice(i + d, 0, x); await saveCases(day, l); paintCases(); };
+    return h('div', { class: 'row case-row is-edit' }, num, main,
+      h('div', { class: 'case-tools' },
+        h('button', { class: 'icon-btn icon-btn-sm', type: 'button', disabled: i === 0, 'aria-label': 'Move up', onclick: () => move(-1) }, icon('up')),
+        h('button', { class: 'icon-btn icon-btn-sm', type: 'button', disabled: i === n - 1, 'aria-label': 'Move down', onclick: () => move(1) }, icon('down')),
+        h('button', { class: 'icon-btn icon-btn-sm case-del', type: 'button', 'aria-label': 'Remove ' + p.name, onclick: async () => { const l = list(); l.splice(i, 1); await saveCases(day, l); paintCases(); toast('Case removed'); } }, icon('x'))));
+  }
+  return h('button', { class: 'row case-row', type: 'button', onclick: () => openCase(day, i) }, num, main, icon('chev'));
+}
+function homeCases() {
+  const today = casesOn(dayIso(0)), tomorrow = casesOn(dayIso(1));
+  const day = today.length ? dayIso(0) : tomorrow.length ? dayIso(1) : '';
+  if (!day) return null;
+  const list = today.length ? today : tomorrow;
+  return h('section', { class: 'stack' },
+    h('div', { class: 'stack-head' },
+      h('h2', { class: 'sec-h' }, h('span', { class: 'lab' }, icon('calendar'), dayName(day) + ' · ' + plural(list.length, 'case'))),
+      h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => go({ name: 'cases', day }) }, 'My cases')),
+    h('div', { class: 'list' }, list.slice(0, 8).map((c, i) => caseRow(day, c, i, list.length, true))));
+}
+function paintCases() {
+  const inner = $('#main-in');
+  if (!inner) return;
+  if (!state.ready) { put(inner, banners(), skeletonList()); return; }
+  const day = state.view.day || defaultCaseDay();
+  const list = casesOn(day);
+  if (!list.length) state.casesEdit = false;
+  const pick = d => { history.replaceState(history.state, '', urlFor({ name: 'cases', day: d })); state.view = { name: 'cases', day: d }; state.casesEdit = false; paintCases(); };
+  const chipFor = (d, label) => h('button', { type: 'button', class: 'filter' + (d === day ? ' on' : ''), 'aria-pressed': d === day ? 'true' : 'false', onclick: () => pick(d) }, label,
+    casesOn(d).length ? h('span', { class: 'filter-n' }, String(casesOn(d).length)) : null);
+  // The real date box sits invisibly over the chip, so a tap opens the phone's own date picker.
+  const dateInput = h('input', { type: 'date', class: 'date-overlay', 'aria-label': 'Pick a day', value: day });
+  dateInput.addEventListener('change', () => { if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value)) pick(dateInput.value); });
+  dateInput.addEventListener('click', () => { try { if (dateInput.showPicker) dateInput.showPicker(); } catch (e) { /* the phone opens it anyway */ } });
+  const other = day !== dayIso(0) && day !== dayIso(1);
+  put(inner,
+    banners(),
+    h('section', { class: 'page-head' },
+      h('h1', { class: 'page-title' }, 'My cases'),
+      h('p', { class: 'hero-spec' }, 'Line up your cases the night before, and every card is ready, in order.')),
+    h('div', { class: 'filters', role: 'group', 'aria-label': 'Day' },
+      chipFor(dayIso(0), 'Today'), chipFor(dayIso(1), 'Tomorrow'),
+      other ? chipFor(day, dayName(day)) : null,
+      h('label', { class: 'filter filter-date' }, icon('calendar'), 'Pick a day', dateInput)),
+    list.length
+      ? h('section', { class: 'stack' },
+          h('div', { class: 'stack-head' },
+            h('h2', { class: 'sec-h' }, dayName(day) + ' · ' + plural(list.length, 'case')),
+            canEdit() ? h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => { state.casesEdit = !state.casesEdit; paintCases(); } }, state.casesEdit ? 'Done' : 'Reorder') : null),
+          h('div', { class: 'list' }, list.map((c, i) => caseRow(day, c, i, list.length))))
+      : h('div', { class: 'empty' },
+          h('p', { class: 'empty-t' }, 'No cases for ' + ([dayIso(-1), dayIso(0), dayIso(1)].includes(day) ? dayName(day).toLowerCase() : dayName(day))),
+          h('p', { class: 'empty-s' }, 'Add each case from your cards, with the time and the room. Then open the first one and go case by case.')),
+    canEdit() ? h('button', { class: 'btn btn-pink btn-block', type: 'button', onclick: () => openCaseSheet(day) }, icon('plus'), 'Add a case') : null,
+    h('p', { class: 'hint case-priv' }, icon('lock'), 'No patient names or details here: just the card, the time and the room.'));
+}
+function openCaseSheet(day) {
+  const cards = [...state.procedures].filter(([, p]) => state.surgeons.has(p.surgeonId))
+    .sort((a, b) => sortKey(state.surgeons.get(a[1].surgeonId).name).localeCompare(sortKey(state.surgeons.get(b[1].surgeonId).name)) || norm(a[1].name).localeCompare(norm(b[1].name)));
+  let chosen = null;
+  const find = h('input', { class: 'input', type: 'search', placeholder: 'Find a surgeon or procedure', autocomplete: 'off', 'aria-label': 'Find a card' });
+  const listBox = h('div', { class: 'list case-pick' });
+  const time = h('input', { class: 'input', type: 'time', id: 'case-time', 'aria-label': 'Start time' });
+  const room = h('input', { class: 'input', type: 'text', id: 'case-room', placeholder: 'e.g. OR 4', maxlength: 20, autocapitalize: 'characters', 'aria-label': 'Room' });
+  const paint = () => {
+    const q = find.value.trim();
+    const shown = cards.filter(([, p]) => !q || matches(p.name + ' ' + state.surgeons.get(p.surgeonId).name, q)).slice(0, 60);
+    put(listBox, shown.length ? shown.map(([pid, p]) => {
+      const s = state.surgeons.get(p.surgeonId);
+      return h('button', { type: 'button', class: 'row row-tight case-opt' + (chosen === pid ? ' on' : ''), 'aria-pressed': chosen === pid ? 'true' : 'false', onclick: () => { chosen = pid; paint(); } },
+        h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, h('span', { class: 't' }, p.name)), h('span', { class: 'row-sub' }, s.name)),
+        chosen === pid ? icon('check') : null);
+    }) : h('p', { class: 'muted case-none' }, cards.length ? 'No card matches.' : 'No cards yet. Add the surgeon and a procedure card first.'));
+  };
+  find.addEventListener('input', paint);
+  paint();
+  const body = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, 'Case for ', h('strong', null, dayName(day))),
+    h('section', { class: 'group' }, h('h3', { class: 'group-h' }, 'Which card'), find, listBox),
+    h('section', { class: 'group' }, h('h3', { class: 'group-h' }, 'When and where'),
+      h('div', { class: 'case-when-row' },
+        h('div', { class: 'field' }, h('label', { class: 'field-l', for: 'case-time' }, 'Time'), time),
+        h('div', { class: 'field' }, h('label', { class: 'field-l', for: 'case-room' }, 'Room'), room)),
+      h('p', { class: 'hint' }, icon('lock'), ' No patient names or details: just the card, the time and the room.')));
+  const ctl = openSheet({ title: 'Add a case', body, onSave: save });
+  async function save() {
+    if (!chosen) { toast('Pick a card first.'); find.focus(); return; }
+    const c = { id: newId(), pid: chosen, time: /^\d{2}:\d{2}/.test(time.value) ? time.value.slice(0, 5) : '', room: room.value.trim().slice(0, 20) };
+    const l = casesOn(day).slice();
+    // Goes in time order when it has a time; otherwise at the end.
+    let at = l.length;
+    if (c.time) { const j = l.findIndex(x => x.time && x.time > c.time); if (j >= 0) at = j; }
+    l.splice(at, 0, c);
+    ctl.setBusy(true);
+    await saveCases(day, l);
+    ctl.close(false);
+    if (state.view.name === 'cases') paintCases(); else refresh();
+    toast('Case added');
+  }
+}
+// On a card opened from My cases: which case this is, with the one before and after.
+function caseNavBar(pid) {
+  const nav = state.caseNav;
+  if (!nav) return null;
+  const list = casesOn(nav.day);
+  const c = list[nav.idx];
+  if (!c || c.pid !== pid) return null;
+  const n = list.length;
+  return h('div', { class: 'case-nav' },
+    h('button', { class: 'icon-btn', type: 'button', disabled: nav.idx === 0, 'aria-label': 'Previous case', onclick: () => openCase(nav.day, nav.idx - 1, true) }, icon('left')),
+    h('button', { class: 'case-nav-mid', type: 'button', onclick: () => go({ name: 'cases', day: nav.day }) },
+      h('b', null, dayName(nav.day) + ' · Case ' + (nav.idx + 1) + ' of ' + n),
+      h('span', null, [fmtTime(c.time), c.room].filter(Boolean).join(' · ') || 'Tap for the whole list')),
+    h('button', { class: 'icon-btn', type: 'button', disabled: nav.idx === n - 1, 'aria-label': 'Next case', onclick: () => openCase(nav.day, nav.idx + 1, true) }, icon('right')));
 }
 
 /* ---------- Instrument pictures ---------- */
@@ -2965,6 +3167,7 @@ function openMenu() {
     h('nav', { class: 'menu-body', 'aria-label': 'OR Ready' },
       h('div', { class: 'menu-group' },
         item('home', 'All cards', state.ready ? plural(ns, 'surgeon') + ' · ' + plural(np, 'card') : '', goHomeWith('')),
+        item('calendar', 'My cases', [casesOn(dayIso(0)).length ? 'Today ' + casesOn(dayIso(0)).length : '', casesOn(dayIso(1)).length ? 'Tomorrow ' + casesOn(dayIso(1)).length : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
         item('clock', 'Recent changes', last ? 'Last change ' + fmtWhen(last.entry.at) : 'What changed, when, and who', () => { if (state.view.name !== 'changes') go({ name: 'changes' }); },
           week ? h('span', { class: 'menu-badge', 'aria-label': plural(week, 'change') + ' this week' }, String(week)) : null),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
