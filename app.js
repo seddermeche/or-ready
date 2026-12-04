@@ -12,7 +12,7 @@ import * as V from './voice.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.15.1';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1256,40 +1256,103 @@ function openVoiceSheet(sid, pid) {
   const status = h('p', { class: 'hint vc-status', role: 'status' });
   const off = new Set();     // changes the nurse unticked, by what they say
   let changes = [];
-  let rec = null, listening = false, timer = null, ctl = null;
+  let timer = null, ctl = null;
   const keyOf = c => c.doc + '|' + c.field + '|' + c.op + '|' + norm(c.value);
-  const micBtn = SpeechRec ? h('button', { class: 'btn btn-pink btn-block vc-mic', type: 'button', onclick: () => (listening ? stopRec() : startRec()) }) : null;
-  const paintMic = () => { if (micBtn) put(micBtn, h('span', { class: 'vc-dot' + (listening ? ' on' : ''), 'aria-hidden': 'true' }), icon('mic'), listening ? 'Listening… tap to stop' : 'Tap and talk'); };
+  // Listening, one sentence at a time. Phones (iPhones most of all) don't always stop when asked,
+  // or stop sending anything without saying so. So the button changes the moment it's tapped, a
+  // stopped microphone is forced off, and listening gives up by itself instead of hanging.
+  let rec = null;            // the recognizer listening now
+  let tail = null;           // one just stopped, which may still send its last words
+  let listening = false, lastTap = 0, idle = null, cap = null;
+  const micBtn = SpeechRec ? h('button', { class: 'btn btn-pink btn-block vc-mic', type: 'button', onclick: () => {
+    const now = Date.now();
+    if (now - lastTap < 500) return;   // a double tap shouldn't stop and start again
+    lastTap = now;
+    if (listening) stopRec(); else startRec();
+  } }) : null;
+  const paintMic = () => {
+    if (!micBtn) return;
+    put(micBtn, h('span', { class: 'vc-dot' + (listening ? ' on' : ''), 'aria-hidden': 'true' }), icon('mic'),
+      listening ? 'Listening… tap to stop' : area.value.trim() ? 'Tap and say more' : 'Tap and talk');
+    micBtn.setAttribute('aria-pressed', listening ? 'true' : 'false');
+  };
+  function quiet(r) {      // no more words from this one, and its microphone off
+    if (!r) return;
+    r.onstart = r.onresult = r.onerror = r.onend = null;
+    try { r.abort(); } catch (e) { /* already off */ }
+  }
+  function settle() {      // back to "Tap and talk"
+    clearTimeout(idle); clearTimeout(cap);
+    rec = null;
+    listening = false;
+    if (status.textContent.startsWith('Say one change')) status.textContent = '';
+    paintMic();
+  }
   function startRec() {
+    quiet(tail); tail = null;
+    quiet(rec); rec = null;
+    const base = area.value.trim() ? area.value.trim().replace(/[,.]?$/, ', ') : '';
+    let r, heard = false;
     try {
-      rec = new SpeechRec();
-      rec.lang = 'en-US';
-      rec.interimResults = true;
-      rec.continuous = true;
-      const base = area.value.trim() ? area.value.trim().replace(/[,.]?$/, ', ') : '';
-      rec.onresult = e => {
+      r = new SpeechRec();
+      r.lang = 'en-US';
+      r.interimResults = true;
+      r.continuous = false;   // stops by itself at the first pause; tap again to add more
+      r.onresult = e => {
+        if (r !== rec && r !== tail) return;
+        heard = true;
         let said = '';
         for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
         area.value = base + said.trim();
         if (ctl) ctl.markDirty();
         update();
+        if (r === rec) { clearTimeout(idle); idle = setTimeout(stopRec, 6000); }
       };
-      rec.onerror = e => {
-        listening = false; paintMic();
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') status.textContent = 'The microphone isn’t allowed here. Tap the 🎤 on your keyboard instead.';
+      r.onerror = e => {
+        if (r !== rec) return;
+        settle();
+        quiet(r);
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') status.textContent = 'The microphone isn’t allowed here. Tap the box, then the 🎤 on your keyboard, and talk.';
         else if (e.error === 'no-speech') status.textContent = 'Didn’t catch that. Tap and try again.';
+        else if (e.error === 'audio-capture') status.textContent = 'The microphone is busy (on a call?). Tap the 🎤 on your keyboard instead.';
+        else if (e.error === 'network') status.textContent = 'Voice needs signal here. Tap the box, then the 🎤 on your keyboard, and talk.';
       };
-      rec.onend = () => { listening = false; paintMic(); };
-      rec.start();
-      listening = true;
-      status.textContent = '';
+      r.onend = () => {
+        if (r === tail) { tail = null; return; }
+        if (r !== rec) return;
+        settle();
+        quiet(r);   // some iPhones keep the microphone on after the end
+      };
+      r.start();
     } catch (e) {
-      listening = false;
-      status.textContent = 'Voice isn’t available here. Tap the 🎤 on your keyboard instead.';
+      quiet(r);
+      settle();
+      status.textContent = 'Voice isn’t available here. Tap the box, then the 🎤 on your keyboard, and talk.';
+      return;
     }
+    rec = r;
+    listening = true;
+    status.textContent = 'Say one change, then pause. It stops by itself.';
+    // Nothing heard in 8 seconds (or the phone never answered): stop instead of hanging. Never more than a minute.
+    idle = setTimeout(() => {
+      if (rec !== r) return;
+      stopRec();
+      if (!heard) status.textContent = 'Didn’t hear anything. Tap and try again, or use the 🎤 on your keyboard.';
+    }, 8000);
+    cap = setTimeout(() => { if (rec === r) stopRec(); }, 60000);
     paintMic();
   }
-  function stopRec() { if (rec) { try { rec.stop(); } catch (e) { /* already stopped */ } } listening = false; paintMic(); }
+  function stopRec() {
+    const r = rec;
+    settle();
+    if (!r) return;
+    tail = r;   // its last words can still come in for a moment
+    try { r.stop(); } catch (e) { /* already stopped */ }
+    setTimeout(() => { if (tail === r) { quiet(r); tail = null; } }, 800);
+  }
+  function shutMic() { clearTimeout(idle); clearTimeout(cap); quiet(rec); quiet(tail); rec = tail = null; listening = false; }
+  const onHide = () => { if (document.hidden && listening) stopRec(); };
+  document.addEventListener('visibilitychange', onHide);
   function update() {
     const s = state.surgeons.get(sid), p = pid ? state.procedures.get(pid) : null;
     changes = area.value.trim() ? V.parse(area.value, { surgeon: s, procedure: p, gloves: GLOVES }) : [];
@@ -1314,7 +1377,7 @@ function openVoiceSheet(sid, pid) {
       })),
       h('p', { class: 'hint' }, 'Untick anything I got wrong, then tap Save.'));
   }
-  area.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 200); });
+  area.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { update(); if (!listening) paintMic(); }, 200); });
   const s0 = state.surgeons.get(sid);
   const body = h('div', { class: 'form' },
     h('p', { class: 'form-for' }, 'What changed for ', h('strong', null, pid ? ((state.procedures.get(pid) || {}).name || 'this card') : (s0.name || 'this surgeon')), '?'),
@@ -1326,14 +1389,16 @@ function openVoiceSheet(sid, pid) {
   paintMic();
   ctl = openSheet({
     title: 'Say what changed', body, onSave: save,
-    onClose: () => { clearTimeout(timer); stopRec(); },
+    beforeClose: () => { if (listening) stopRec(); },
+    onClose: () => { clearTimeout(timer); shutMic(); document.removeEventListener('visibilitychange', onHide); },
   });
   async function save() {
     clearTimeout(timer);
     update();
     const picked = changes.filter(c => !off.has(keyOf(c)));
     if (!picked.length) { toast(changes.length ? 'Nothing ticked to save.' : 'Say what changed first.'); return; }
-    stopRec();
+    shutMic();
+    paintMic();
     const s = state.surgeons.get(sid), p = pid ? state.procedures.get(pid) : null;
     const next = V.apply(picked, s, p);
     const at = nowIso();
@@ -2292,7 +2357,7 @@ function closeLightbox() {
 }
 
 /* ---------- Sheets (full-screen forms) ---------- */
-function openSheet({ title, body, onSave, onClose, scrollTo, viewOnly, leftLabel }) {
+function openSheet({ title, body, onSave, onClose, beforeClose, scrollTo, viewOnly, leftLabel }) {
   const root = $('#sheet-root');
   let dirty = false, busy = false;
   const saveBtn = viewOnly ? null : h('button', { type: 'button', class: 'btn btn-primary btn-sm', id: 'sheet-save' }, 'Save');
@@ -2316,6 +2381,7 @@ function openSheet({ title, body, onSave, onClose, scrollTo, viewOnly, leftLabel
   document.addEventListener('keydown', onKey);
   function tryClose() {
     if (busy) return;
+    if (beforeClose) beforeClose();
     if (dirty) { discard.hidden = false; const b = discard.querySelector('button'); if (b) b.focus(); }
     else close(true);
   }
