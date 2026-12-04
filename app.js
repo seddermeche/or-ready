@@ -8,8 +8,10 @@ import * as S from './smart.js';
 import * as P from './print.js';
 import * as HL from './hospitals.js';
 import * as HX from './history.js';
+import * as V from './voice.js';
+import * as SH from './share.js';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -122,6 +124,10 @@ const ICONS = {
   layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/>',
   printer: '<path d="M7 9V3h10v6"/><path d="M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9.5 9.5h.01M14.5 9.5h.01"/>',
   home: '<path d="M4 11 12 4.5l8 6.5"/><path d="M6 9.5V20h4.5v-5.5h3V20H18V9.5"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -265,6 +271,7 @@ async function boot() {
   }
   state.ready = true;
   refresh();
+  if (pendingShare) { const code = pendingShare; pendingShare = null; openImportSheet(code); }
 }
 
 let askedPersist = false;
@@ -727,6 +734,8 @@ function paintSurgeon() {
         h('h1', { class: 'hero-name' }, s.name),
         (s.specialty || s.hospital) ? h('p', { class: 'hero-spec' }, [s.specialty, s.hospital].filter(Boolean).join(' · ')) : null,
         t ? chip(t.l, null, t.e) : null)),
+    canEdit() ? h('div', { class: 'page-actions' },
+      h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => openVoiceSheet(id, null) }, icon('mic'), 'Say what changed')) : null,
     recentCallout([srcFor('surgeons', id)], () => openHistorySheet(sourcesForSurgeon(id), 'Changes · ' + shortName(s.name))),
     kitSection(s),
     factsGrid(s),
@@ -860,6 +869,8 @@ function paintProcedure() {
       h('h1', { class: 'proc-name' }, p.name, p.sample ? ' ' : null, p.sample ? h('span', { class: 'tag' }, 'Sample') : null),
       quick.length ? h('div', { class: 'quick' }, quick) : null,
       template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null),
+    canEdit() && state.surgeons.has(p.surgeonId) ? h('div', { class: 'page-actions' },
+      h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => openVoiceSheet(p.surgeonId, id) }, icon('mic'), 'Say what changed')) : null,
     recentCallout(sourcesForProcedure(id), () => openHistorySheet(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card'))),
     checkCard,
     p.countNote ? callout('info', 'Count note:', p.countNote) : null,
@@ -872,7 +883,8 @@ function paintProcedure() {
       h('p', { class: 'hint' }, icon('lock'), 'Private. A few taps after each case build up their pattern.')) : null,
     historySection(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card')),
     h('section', { class: 'print-cta' },
-      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => openPrintSheet(id) }, icon('printer'), 'Print this card')));
+      h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openShareSheet(id) }, icon('qr'), 'Share card'),
+      h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openPrintSheet(id) }, icon('printer'), 'Print card')));
 }
 function hasSetup(p) { return !!(p.positioning || p.prep || p.dressings); }
 function hasImplants(p) { return !!(p.vendor || p.system || p.sizes || p.repName || p.repPhone || p.repInRoom || lines(p.loaners).length || p.loanerNote || p.cement); }
@@ -1033,7 +1045,7 @@ function changeItem(kind, c, inline) {
 }
 function entryHead(x) {
   const e = x.entry;
-  if (e.created) return x.kind === 'surgeons' ? 'Surgeon added' : 'Card added';
+  if (e.created) return (x.kind === 'surgeons' ? 'Surgeon added' : 'Card added') + (e.from ? ', shared by ' + e.from : e.shared ? ' from a shared card' : '');
   if (e.undo) return 'Undid the change from ' + fmtWhen(e.undo);
   return null;
 }
@@ -1166,6 +1178,292 @@ function paintChanges() {
       : h('div', { class: 'empty' },
           h('p', { class: 'empty-t' }, 'No changes yet'),
           h('p', { class: 'empty-s' }, 'When a card is edited, it shows up here with what changed, when, and who changed it.')));
+}
+
+/* ---------- Update a card by voice ---------- */
+// Say (or type) what changed; the app lists each change it found, the nurse unticks any it got
+// wrong, and Save puts the rest on the card with the change history.
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+function fmtField(doc, field, v) {
+  const f = (HX.FIELDS[doc] || []).find(x => x[0] === field);
+  const type = f ? f[2] : 'text';
+  if (type === 'glove') return gloveText(v);
+  if (type.startsWith('opt:')) return lab(type.slice(4), v) || v;
+  return v;
+}
+function openVoiceSheet(sid, pid) {
+  if (!state.surgeons.get(sid)) return;
+  const area = h('textarea', { class: 'input vc-text', id: 'vc-text', rows: 4, maxlength: 2000, autocapitalize: 'sentences', 'aria-label': 'What changed',
+    placeholder: pid ? 'e.g. Gloves 7½, 3-0 Vicryl on an SH, room cold, LigaSure instead of Harmonic' : 'e.g. Gloves 7½, double gloves, likes the room cold, classic rock' });
+  const listBox = h('div', { class: 'vc-list', 'aria-live': 'polite' });
+  const status = h('p', { class: 'hint vc-status', role: 'status' });
+  const off = new Set();     // changes the nurse unticked, by what they say
+  let changes = [];
+  let rec = null, listening = false, timer = null, ctl = null;
+  const keyOf = c => c.doc + '|' + c.field + '|' + c.op + '|' + norm(c.value);
+  const micBtn = SpeechRec ? h('button', { class: 'btn btn-pink btn-block vc-mic', type: 'button', onclick: () => (listening ? stopRec() : startRec()) }) : null;
+  const paintMic = () => { if (micBtn) put(micBtn, h('span', { class: 'vc-dot' + (listening ? ' on' : ''), 'aria-hidden': 'true' }), icon('mic'), listening ? 'Listening… tap to stop' : 'Tap and talk'); };
+  function startRec() {
+    try {
+      rec = new SpeechRec();
+      rec.lang = 'en-US';
+      rec.interimResults = true;
+      rec.continuous = true;
+      const base = area.value.trim() ? area.value.trim().replace(/[,.]?$/, ', ') : '';
+      rec.onresult = e => {
+        let said = '';
+        for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
+        area.value = base + said.trim();
+        if (ctl) ctl.markDirty();
+        update();
+      };
+      rec.onerror = e => {
+        listening = false; paintMic();
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') status.textContent = 'The microphone isn’t allowed here. Tap the 🎤 on your keyboard instead.';
+        else if (e.error === 'no-speech') status.textContent = 'Didn’t catch that. Tap and try again.';
+      };
+      rec.onend = () => { listening = false; paintMic(); };
+      rec.start();
+      listening = true;
+      status.textContent = '';
+    } catch (e) {
+      listening = false;
+      status.textContent = 'Voice isn’t available here. Tap the 🎤 on your keyboard instead.';
+    }
+    paintMic();
+  }
+  function stopRec() { if (rec) { try { rec.stop(); } catch (e) { /* already stopped */ } } listening = false; paintMic(); }
+  function update() {
+    const s = state.surgeons.get(sid), p = pid ? state.procedures.get(pid) : null;
+    changes = area.value.trim() ? V.parse(area.value, { surgeon: s, procedure: p, gloves: GLOVES }) : [];
+    if (!area.value.trim()) { put(listBox); return; }
+    if (!changes.length) {
+      put(listBox, h('p', { class: 'muted' }, 'No changes found yet. Say the item and the new value, like “gloves 7½” or “3-0 Vicryl”.'));
+      return;
+    }
+    put(listBox,
+      h('h3', { class: 'group-h' }, 'Changes I found · ' + changes.length),
+      h('div', { class: 'list vc-items' }, changes.map((c, i) => {
+        const id = 'vc-' + i;
+        const box = h('input', { type: 'checkbox', id, class: 'sr-only', checked: !off.has(keyOf(c)) });
+        box.addEventListener('change', () => { if (box.checked) off.delete(keyOf(c)); else off.add(keyOf(c)); });
+        const where = c.doc === 'surgeons' ? 'Surgeon' : 'This card';
+        const v = fmtField(c.doc, c.field, c.value);
+        const what = c.op === 'add' ? h('span', { class: 'chg-add' }, '+ ' + v)
+          : c.op === 'remove' ? h('span', { class: 'chg-del' }, '− ' + v)
+          : [c.from ? [h('s', { class: 'chg-from' }, fmtField(c.doc, c.field, c.from)), h('span', { class: 'chg-arrow', 'aria-hidden': 'true' }, ' → ')] : null, h('b', null, v)];
+        return h('label', { class: 'vc-item', for: id }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
+          h('span', { class: 'vc-txt' }, h('span', { class: 'chg-l' }, c.label + (pid ? ' · ' + where : '')), h('span', { class: 'vc-v' }, what)));
+      })),
+      h('p', { class: 'hint' }, 'Untick anything I got wrong, then tap Save.'));
+  }
+  area.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 200); });
+  const s0 = state.surgeons.get(sid);
+  const body = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, 'What changed for ', h('strong', null, pid ? ((state.procedures.get(pid) || {}).name || 'this card') : (s0.name || 'this surgeon')), '?'),
+    h('section', { class: 'group' },
+      micBtn,
+      h('p', { class: 'hint vc-tip' }, icon('info'), SpeechRec ? 'Or tap the 🎤 on your keyboard and talk.' : 'Tap the box, then the 🎤 on your keyboard, and talk.'),
+      area, status),
+    listBox);
+  paintMic();
+  ctl = openSheet({
+    title: 'Say what changed', body, onSave: save,
+    onClose: () => { clearTimeout(timer); stopRec(); },
+  });
+  async function save() {
+    clearTimeout(timer);
+    update();
+    const picked = changes.filter(c => !off.has(keyOf(c)));
+    if (!picked.length) { toast(changes.length ? 'Nothing ticked to save.' : 'Say what changed first.'); return; }
+    stopRec();
+    const s = state.surgeons.get(sid), p = pid ? state.procedures.get(pid) : null;
+    const next = V.apply(picked, s, p);
+    const at = nowIso();
+    ctl.setBusy(true);
+    try {
+      if (next.surgeon) { next.surgeon.updatedAt = at; HX.record('surgeons', s, next.surgeon, state.me, at); await saveDoc('surgeons', sid, next.surgeon); }
+      if (next.procedure) { next.procedure.updatedAt = at; HX.record('procedures', p, next.procedure, state.me, at); await saveDoc('procedures', pid, next.procedure); }
+    } catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    toast(plural(picked.length, 'change') + ' saved');
+  }
+}
+
+/* ---------- Share a card: QR code or link, no server ---------- */
+let pendingShare = null;   // a card link the app was opened with, shown once the cards are loaded
+let qrJob = null;
+function loadQR() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  if (qrJob) return qrJob;
+  qrJob = new Promise((resolve, reject) => {
+    const tag = document.createElement('script');
+    tag.src = 'vendor/qrcode-generator.js';
+    tag.onload = () => (window.qrcode ? resolve(window.qrcode) : reject(new Error('qr-missing')));
+    tag.onerror = () => { tag.remove(); reject(new Error('qr-load')); };
+    document.head.append(tag);
+  });
+  qrJob.catch(() => { qrJob = null; });
+  return qrJob;
+}
+// Dark squares on white with a quiet border, sized to the screen by CSS. The link's address goes in
+// as text and the card code as capital letters and digits, which QR codes store more tightly.
+function qrSvg(qrcode, base, code) {
+  const qr = qrcode(0, 'L');
+  qr.addData(base + '#c/', 'Byte');
+  if (/^[A-Z0-9]+$/.test(code)) qr.addData(code, 'Alphanumeric'); else qr.addData(code, 'Byte');
+  qr.make();
+  const n = qr.getModuleCount(), q = 4, size = n + q * 2;
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += 'M' + (c + q) + ' ' + (r + q) + 'h1v1h-1z';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + ' ' + size + '" shape-rendering="crispEdges" role="img" aria-label="QR code for this card">' +
+    '<rect width="' + size + '" height="' + size + '" fill="#fff"/><path d="' + d + '" fill="#0E1A33"/></svg>';
+}
+function shareBase() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
+async function copyText(text, done) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (e) {
+    const ta = h('textarea', { class: 'sr-only', readonly: true });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+  }
+  toast(ok ? (done || 'Copied') : 'Couldn’t copy on this phone.', !ok);
+}
+async function openShareSheet(pid) {
+  const p = state.procedures.get(pid);
+  if (!p) return;
+  const s = state.surgeons.get(p.surgeonId) || {};
+  const qrBox = h('div', { class: 'qr-box' }, h('p', { class: 'hint' }, 'Making the QR code…'));
+  const sendBtn = h('button', { class: 'btn btn-pink', type: 'button', disabled: true }, icon('share'), 'Send link');
+  const copyBtn = h('button', { class: 'btn btn-quiet', type: 'button', disabled: true }, icon('copy'), 'Copy link');
+  const body = h('div', { class: 'form' },
+    h('section', { class: 'group' },
+      h('p', null, 'Another nurse points her phone camera at this code, or you send her the link. She gets this card with ', h('strong', null, s.name || 'the surgeon'), '’s preferences.'),
+      qrBox,
+      h('div', { class: 'print-actions' }, sendBtn, copyBtn),
+      h('p', { class: 'print-private' }, icon('lock'), 'Only the clinical card is shared. The temper face, private tips, small talk, case check-ins, time-out rating, photos and change history stay on your phone.')));
+  openSheet({ title: 'Share card', body, viewOnly: true });
+  let link, code;
+  try { code = await SH.encode(SH.packCard(p, s, state.me)); link = shareBase() + '#c/' + code; }
+  catch (e) { put(qrBox, h('p', { class: 'err' }, 'Couldn’t make a share link on this phone.')); return; }
+  sendBtn.disabled = false;
+  copyBtn.disabled = false;
+  sendBtn.addEventListener('click', async () => {
+    const data = { title: 'OR Ready: ' + p.name, text: [s.name, p.name].filter(Boolean).join(' · ') + '. Tap to add this card to OR Ready.', url: link };
+    if (navigator.share) {
+      try { await navigator.share(data); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    copyText(link, 'Link copied. Paste it in a text or email.');
+  });
+  copyBtn.addEventListener('click', () => copyText(link, 'Link copied'));
+  try {
+    const qrcode = await loadQR();
+    qrBox.innerHTML = qrSvg(qrcode, shareBase(), code);
+    qrBox.append(h('p', { class: 'hint qr-hint' }, 'Hold it steady about a foot from her camera.'));
+  } catch (e) {
+    put(qrBox, h('p', { class: 'hint' }, /overflow/i.test(String((e && e.message) || e)) ? 'This card is too long for one QR code. Send the link instead.' : 'The QR code didn’t load. Send the link instead.'));
+  }
+}
+function shareSummary(card) {
+  const p = card.p, s = card.s, out = [];
+  if (s.gloveSize) out.push('Gloves ' + gloveText(s.gloveSize) + (s.gloveNotes ? ' · ' + s.gloveNotes : ''));
+  const approach = approachText(p);
+  if (approach) out.push(approach);
+  const n = ['trays', 'instruments', 'hold'].reduce((a, k) => a + lines(p[k]).length, 0);
+  if (n) out.push(plural(n, 'tray and instrument', 'trays and instruments'));
+  const sut = lines(p.sutures);
+  if (sut.length) out.push('Sutures: ' + sut.slice(0, 3).join(', ') + (sut.length > 3 ? '…' : ''));
+  if (p.vendor || p.system) out.push([p.vendor, p.system].filter(Boolean).join(' · '));
+  return out;
+}
+function surgeonForShare(s) {
+  for (const [id, x] of state.surgeons) if ((s.npi && x.npi === s.npi) || (s.name && norm(x.name) === norm(s.name))) return id;
+  return null;
+}
+async function importCard(card) {
+  const at = nowIso();
+  let sid = surgeonForShare(card.s);
+  if (sid) {
+    // Fill in only what your card for this surgeon doesn't have yet.
+    const cur = state.surgeons.get(sid);
+    const fill = {};
+    for (const [k, v] of Object.entries(card.s)) if (k !== 'name' && (cur[k] == null || String(cur[k]).trim() === '')) fill[k] = v;
+    if (Object.keys(fill).length) {
+      const next = Object.assign({}, cur, fill, { updatedAt: at });
+      HX.record('surgeons', cur, next, state.me, at);
+      await saveDoc('surgeons', sid, next);
+    }
+  } else {
+    sid = newId();
+    const hx = card.s.hospital ? HL.findHospital(card.s.hospital) : null;
+    await saveDoc('surgeons', sid, Object.assign({}, card.s, { name: card.s.name || 'Shared surgeon', hospitalId: hx ? hx.id : '', createdAt: at, updatedAt: at, history: [{ at, by: state.me, created: true, from: card.from, shared: true }] }));
+  }
+  let name = card.p.name;
+  if (procsFor(sid).some(([, x]) => norm(x.name) === norm(name))) name += card.from ? ' (from ' + card.from + ')' : ' (shared)';
+  const pid = newId();
+  await saveDoc('procedures', pid, Object.assign({}, card.p, { name, surgeonId: sid, photos: [], createdAt: at, updatedAt: at, history: [{ at, by: state.me, created: true, from: card.from, shared: true }] }));
+  return pid;
+}
+async function openImportSheet(code) {
+  let card;
+  try { card = await SH.decode(code); }
+  catch (e) {
+    toast(e && e.message === 'old-browser' ? 'Update your phone’s software to add shared cards.' : 'That card link didn’t work. Ask for a new one.', true);
+    return;
+  }
+  const s = card.s, p = card.p;
+  const mine = surgeonForShare(s);
+  const iosBrowser = isIOS() && !isStandalone();
+  const body = h('div', { class: 'form' },
+    h('section', { class: 'group' },
+      card.from ? h('p', { class: 'form-for' }, 'Shared by ', h('strong', null, card.from)) : null,
+      h('div', { class: 'share-card' },
+        h('p', { class: 'share-t' }, p.name),
+        h('p', { class: 'hint' }, [s.name, s.specialty, s.hospital].filter(Boolean).join(' · ')),
+        h('ul', { class: 'share-sum' }, shareSummary(card).map(x => h('li', null, x)))),
+      h('p', { class: 'hint' }, mine ? 'It goes with your other cards for ' + state.surgeons.get(mine).name + '. Anything you already filled in for them stays as it is.' : s.name ? s.name + ' will be added to your surgeons.' : ''),
+      iosBrowser ? h('div', { class: 'callout callout-info' }, icon('info'), h('div', { class: 'check-txt' },
+        h('p', null, h('strong', null, 'Use OR Ready from your home screen? '), 'It keeps its own cards. Tap Copy, open OR Ready from your home screen, then Menu → Add a shared card.'),
+        h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => copyText(shareBase() + '#c/' + code, 'Copied. Now open OR Ready from your home screen.') }, icon('copy'), 'Copy'))) : null));
+  const ctl = openSheet({ title: 'Add shared card', body, onSave: save });
+  ctl.markDirty();
+  async function save() {
+    ctl.setBusy(true, 'Adding…');
+    let pid;
+    try { pid = await importCard(card); }
+    catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    go({ name: 'procedure', id: pid });
+    toast('Card added');
+  }
+}
+// In the app from the home screen, links open in the browser instead, so the nurse pastes the link here.
+function openPasteSheet() {
+  const area = h('textarea', { class: 'input', rows: 3, placeholder: 'Paste the card link here', 'aria-label': 'Card link', autocapitalize: 'off', spellcheck: 'false' });
+  let ctl = null;
+  const use = text => {
+    const code = SH.codeFrom(text);
+    if (!code) { toast('That doesn’t look like an OR Ready card link.', true); return; }
+    ctl.close(false);
+    openImportSheet(code);
+  };
+  const pasteBtn = navigator.clipboard && navigator.clipboard.readText
+    ? h('button', { class: 'btn btn-pink btn-block', type: 'button', onclick: async () => {
+        try { const t = await navigator.clipboard.readText(); area.value = t; use(t); }
+        catch (e) { toast('Couldn’t read what you copied. Paste it in the box instead.'); area.focus(); }
+      } }, icon('copy'), 'Paste the link I copied')
+    : null;
+  const body = h('div', { class: 'form' },
+    h('section', { class: 'group' },
+      h('p', null, 'Got a card from another nurse? Copy her link (press and hold it, then Copy), then paste it here.'),
+      pasteBtn, area,
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => use(area.value) }, 'Add this card')));
+  ctl = openSheet({ title: 'Add a shared card', body, viewOnly: true });
 }
 
 /* ---------- Case check-ins: the screens ---------- */
@@ -2623,7 +2921,8 @@ function openMenu() {
         item('clock', 'Recent changes', last ? 'Last change ' + fmtWhen(last.entry.at) : 'What changed, when, and who', () => { if (state.view.name !== 'changes') go({ name: 'changes' }); },
           week ? h('span', { class: 'menu-badge', 'aria-label': plural(week, 'change') + ' this week' }, String(week)) : null),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
-        item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList())),
+        item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList()),
+        item('qr', 'Add a shared card', 'From a link another nurse sent you', () => openPasteSheet())),
       hosp.length ? h('div', { class: 'menu-group' },
         h('h2', { class: 'menu-h' }, 'Your hospitals'),
         hosp.map(x => item('hospital', x, plural(atHospital(x), 'surgeon'), goHomeWith(x)))) : null,
@@ -2725,7 +3024,17 @@ function start() {
     printAuto = true;
   });
   window.addEventListener('afterprint', () => { if (printAuto) { printAuto = false; clearPrintRoot(); } });
-  history.replaceState({ depth: 0 }, '', location.href);
+  // Opened from a shared card link: show home, then offer to add the card once the cards are loaded.
+  const shared = SH.codeFrom(location.hash);
+  if (shared) pendingShare = shared;
+  history.replaceState({ depth: 0 }, '', shared ? location.pathname + location.search : location.href);
+  window.addEventListener('hashchange', () => {
+    const code = SH.codeFrom(location.hash);
+    if (!code) return;
+    history.replaceState({ depth: 0 }, '', location.pathname + location.search);
+    show({ name: 'home' }, 0);
+    if (state.ready) openImportSheet(code); else pendingShare = code;
+  });
   state.view = parseRoute();
   mount();
   boot();
