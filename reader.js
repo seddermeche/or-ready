@@ -1,0 +1,321 @@
+// OR Ready "Read my notes": a photo of a nurse's own notes goes to Claude (an AI from Anthropic),
+// which reads the handwriting and says which surgeon and which card each detail belongs on.
+// The app checks every answer, the nurse unticks anything wrong, and nothing is saved until she
+// taps Save. The photo is shrunk on the phone, sent once to be read, and never kept.
+
+import { APPROACHES } from './catalog.js';
+
+export const MODEL = 'claude-sonnet-5-5';
+const API = 'https://api.anthropic.com/v1/messages';
+export const MAX_PHOTOS = 4;
+const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
+
+// Where a detail can go. doc: the surgeon, or one procedure card.
+// kind: glove = a glove size, one = one of a few choices, text = short text,
+// list = one item per line, note = a line of notes.
+export const SPOTS = {
+  gloveSize: { doc: 'surgeons', kind: 'glove', say: 'glove size: one of 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9' },
+  gloveNotes: { doc: 'surgeons', kind: 'text', say: 'glove brand, or double gloving' },
+  gown: { doc: 'surgeons', kind: 'text', say: 'gown size or type' },
+  roomTemp: { doc: 'surgeons', kind: 'text', say: 'room temperature, e.g. Likes it cold, 64°F' },
+  lighting: { doc: 'surgeons', kind: 'text', say: 'room lights, e.g. Lights dimmed' },
+  music: { doc: 'surgeons', kind: 'text', say: 'music they like, or No music' },
+  hand: { doc: 'surgeons', kind: 'one', opts: ['right', 'left'], say: 'dominant hand: right or left' },
+  side: { doc: 'surgeons', kind: 'one', opts: ['left', 'right'], say: 'side of the patient they stand on: left or right' },
+  pace: { doc: 'surgeons', kind: 'one', opts: ['slow', 'steady', 'fast'], say: 'how fast they work: slow, steady or fast' },
+  comms: { doc: 'surgeons', kind: 'one', opts: ['signals', 'verbal', 'both'], say: 'how they ask for things: signals (hand signals), verbal or both' },
+  tips: { doc: 'surgeons', kind: 'note', say: 'private tips for working well with them, e.g. Have the clip applier loaded before she asks' },
+  approach: { doc: 'procedures', kind: 'one', opts: APPROACHES.map(a => a[0]), say: 'approach: ' + APPROACHES.map(a => a[0]).join(', ') },
+  robot: { doc: 'procedures', kind: 'text', say: 'robot or navigation, e.g. da Vinci Xi' },
+  positioning: { doc: 'procedures', kind: 'text', say: 'patient positioning and positioning aids, e.g. Supine, arms out on boards' },
+  prep: { doc: 'procedures', kind: 'text', say: 'skin prep, e.g. ChloraPrep' },
+  dressings: { doc: 'procedures', kind: 'text', say: 'dressings' },
+  trays: { doc: 'procedures', kind: 'list', say: 'instrument trays or sets, one per item' },
+  instruments: { doc: 'procedures', kind: 'list', say: 'must-have instruments and devices for the field, one per item' },
+  hold: { doc: 'procedures', kind: 'list', say: 'items to have in the room but not opened (on hold), one per item' },
+  machines: { doc: 'procedures', kind: 'list', say: 'machines and extras in the room, e.g. Bair Hugger, SCDs, one per item' },
+  sutures: { doc: 'procedures', kind: 'list', say: 'one suture per item, e.g. 3-0 Vicryl SH, 4-0 Monocryl PS-2' },
+  meds: { doc: 'procedures', kind: 'list', say: 'medications on the field, e.g. 0.25% Marcaine with epi, one per item' },
+  loaners: { doc: 'procedures', kind: 'list', say: 'loaner trays, one per item' },
+  vendor: { doc: 'procedures', kind: 'text', say: 'implant company' },
+  system: { doc: 'procedures', kind: 'text', say: 'implant system' },
+  sizes: { doc: 'procedures', kind: 'text', say: 'usual implant sizes' },
+  repName: { doc: 'procedures', kind: 'text', say: 'implant rep name' },
+  repPhone: { doc: 'procedures', kind: 'text', say: 'implant rep phone' },
+  cement: { doc: 'procedures', kind: 'text', say: 'bone cement' },
+  power: { doc: 'procedures', kind: 'text', say: 'power equipment, e.g. drill or saw' },
+  esu: { doc: 'procedures', kind: 'text', say: 'Bovie settings, e.g. Cut 30, Coag 30' },
+  tourniquetPressure: { doc: 'procedures', kind: 'text', say: 'tourniquet pressure, e.g. 250 mmHg' },
+  specimen: { doc: 'procedures', kind: 'text', say: 'expected specimen' },
+  specimenNotes: { doc: 'procedures', kind: 'note', say: 'how to handle the specimen' },
+  countNote: { doc: 'procedures', kind: 'note', say: 'count notes' },
+  notes: { doc: 'procedures', kind: 'note', say: 'anything else for this card' },
+};
+
+const SYSTEM = `You read photos of an OR nurse's own notes (handwritten or typed) about the surgeons she works with, and file each detail onto her surgeon preference cards by calling file_notes once.
+
+Patient privacy comes first
+- Never copy anything about a patient: no names, initials, record numbers, dates of birth, ages, room-and-time details tied to a person, or anyone's diagnosis.
+- If the photo shows any patient identifier at all (a patient's name, an MRN, a date of birth, a patient sticker or label, a schedule or paperwork with patient names), set patient_info to true and return no groups and nothing in unsure.
+- If the photo isn't notes about surgeons or cases, set readable to false.
+
+What to file
+- Only surgeon preferences and case setup: gloves, gown, room, music, how they work, trays, instruments, sutures, positioning, prep, dressings, implants, medications on the field, Bovie settings and the like.
+- Surgeon-wide details (gloves, gown, room temperature, lights, music, dominant hand, side, pace, how they ask for things, tips) go with the surgeon even when they're written under a procedure. Everything else goes on the card for the procedure it's about.
+- Write each value the way a preference card is written: short and clear, like "3-0 Vicryl SH", "Biogel PI Indicator", "Likes it cold", "Cut 30, Coag 30". One item per list entry. Fix the spelling of well-known brand names, but never add anything that isn't written.
+- op "set" replaces a single value, "add" adds an item to a list or a line to a note, and "remove" is only for something the notes say the surgeon stopped using.
+- Tips are private and stay professional: how to work well with the surgeon. Never file gossip or insults.
+- If part of the notes can't be read or doesn't fit any field, put a short version in unsure instead of guessing.
+
+Matching
+- The nurse's surgeons and cards are listed with refs like S3 and P12. When a note is about one of them, give its ref, even when the notes abbreviate or misspell it (for example "lap chole" for Laparoscopic cholecystectomy). Use a ref only when you're sure; otherwise leave it empty.
+- Always give the surgeon and procedure names the way the notes write them, cleaned up ("Dr. Patel", "Lap chole"). Leave card_name empty for notes about the surgeon only.`;
+
+const TOOL = {
+  name: 'file_notes',
+  description: 'File what the notes say onto the nurse\'s surgeon preference cards.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      patient_info: { type: 'boolean', description: 'True if the photo shows any patient identifier. Then groups and unsure must be empty.' },
+      readable: { type: 'boolean', description: 'False if the photo isn\'t notes about surgeons or cases, or can\'t be read.' },
+      groups: {
+        type: 'array',
+        description: 'One group per surgeon and procedure the notes talk about.',
+        items: {
+          type: 'object',
+          properties: {
+            surgeon_ref: { type: 'string', description: 'Ref like S3 from the list, or empty.' },
+            surgeon_name: { type: 'string', description: 'The surgeon as the notes write it, e.g. Dr. Patel. Empty if the notes don\'t say.' },
+            card_ref: { type: 'string', description: 'Ref like P12 from the list, or empty.' },
+            card_name: { type: 'string', description: 'The procedure as the notes write it, e.g. Lap chole. Empty for notes about the surgeon only.' },
+            changes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  field: { type: 'string', enum: Object.keys(SPOTS) },
+                  op: { type: 'string', enum: ['set', 'add', 'remove'] },
+                  value: { type: 'string' },
+                },
+                required: ['field', 'op', 'value'],
+              },
+            },
+          },
+          required: ['surgeon_name', 'card_name', 'changes'],
+        },
+      },
+      unsure: { type: 'array', items: { type: 'string' }, description: 'Short bits that couldn\'t be read or placed. Never anything about a patient.' },
+    },
+    required: ['patient_info', 'readable', 'groups'],
+  },
+};
+
+const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+
+/* ---------- The photo ---------- */
+// Shrinks a photo to about 1.15 megapixels (what the model reads best) as a JPEG, so it uploads
+// quickly on hospital Wi-Fi. Returns base64 without the data: prefix.
+export async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    await img.decode();
+    const w0 = img.naturalWidth, h0 = img.naturalHeight;
+    if (!w0 || !h0) throw Object.assign(new Error('photo'), { code: 'photo' });
+    const scale = Math.min(1, 1568 / Math.max(w0, h0), Math.sqrt(1150000 / (w0 * h0)));
+    const w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+    if (!blob) throw Object.assign(new Error('photo'), { code: 'photo' });
+    const data = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, ''));
+      r.onerror = () => rej(Object.assign(new Error('photo'), { code: 'photo' }));
+      r.readAsDataURL(blob);
+    });
+    return data;
+  } catch (e) {
+    throw e && e.code ? e : Object.assign(new Error('photo'), { code: 'photo' });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/* ---------- The nurse's cards, so notes land on the right one ---------- */
+// surgeons: [[id, s]], procs: [[id, p]]. Short refs keep the request small and the answer checkable.
+export function cardList(surgeons, procs) {
+  const S = new Map(), P = new Map();
+  const out = [];
+  let i = 0, j = 0;
+  for (const [sid, s] of surgeons.slice(0, 250)) {
+    const sref = 'S' + (++i);
+    S.set(sref, sid);
+    const mine = procs.filter(([, p]) => p.surgeonId === sid).slice(0, 40).map(([pid, p]) => {
+      const pref = 'P' + (++j);
+      P.set(pref, pid);
+      return pref + ' ' + clip(p.name, 60);
+    });
+    out.push(sref + ' ' + clip(s.name, 60) + (s.specialty ? ' (' + clip(s.specialty, 40) + ')' : '') + (mine.length ? ': ' + mine.join('; ') : ''));
+  }
+  return { text: out.join('\n'), S, P };
+}
+
+/* ---------- Asking Claude ---------- */
+function fail(code) { return Object.assign(new Error(code), { code }); }
+function whyFailed(status, data) {
+  const type = data && data.error && data.error.type;
+  const msg = String((data && data.error && data.error.message) || '');
+  if (status === 401 || status === 403 || type === 'authentication_error' || type === 'permission_error') return 'key';
+  if (/credit balance|billing|purchase credits/i.test(msg)) return 'credit';
+  if (status === 413 || type === 'request_too_large') return 'too-big';
+  if (status === 429 || status === 529 || status >= 500 || type === 'overloaded_error' || type === 'rate_limit_error') return 'busy';
+  if (status === 400 && /image/i.test(msg)) return 'photo';
+  return 'other';
+}
+// images: base64 JPEGs. cards: the text from cardList. Resolves with what Claude filed.
+export async function read({ key, images, cards, signal }) {
+  const fields = Object.entries(SPOTS).map(([f, s]) => '- ' + f + ' (' + (s.doc === 'surgeons' ? 'surgeon' : 'card') + '): ' + s.say).join('\n');
+  const text = 'Fields you can file to:\n' + fields + '\n\nThe nurse\'s surgeons and cards:\n' + (cards || 'None yet.') + '\n\nRead the photo' + (images.length > 1 ? 's (pages of the same notes)' : '') + ' and call file_notes.';
+  let res;
+  try {
+    res = await fetch(API, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 4096,
+        system: SYSTEM,
+        tools: [TOOL],
+        tool_choice: { type: 'tool', name: TOOL.name },
+        messages: [{ role: 'user', content: images.map(data => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })).concat([{ type: 'text', text }]) }],
+      }),
+      signal,
+    });
+  } catch (e) {
+    if (signal && signal.aborted) throw fail('stopped');
+    throw fail(navigator.onLine === false ? 'offline' : 'network');
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* no body */ }
+  if (!res.ok) throw fail(whyFailed(res.status, data));
+  const use = (data && Array.isArray(data.content) ? data.content : []).find(b => b && b.type === 'tool_use' && b.name === TOOL.name);
+  if (!use || !use.input || typeof use.input !== 'object') throw fail('other');
+  return use.input;
+}
+
+/* ---------- Checking the answer ---------- */
+// A second guard after the model's own: record numbers, birthdays and full dates never go on a card.
+const PATIENT_RE = /\b(?:mrn|dob|d\.o\.b|medical record|acct\s*#|account number|date of birth|pt name|patient name)\b|\b\d{1,2}\/\d{1,2}\/(?:19|20)\d{2}\b/i;
+const SAY_AS = {
+  hand: { r: 'right', right: 'right', 'right handed': 'right', l: 'left', left: 'left', 'left handed': 'left' },
+  side: { r: 'right', right: 'right', l: 'left', left: 'left' },
+  pace: { slow: 'slow', careful: 'slow', methodical: 'slow', steady: 'steady', moderate: 'steady', medium: 'steady', average: 'steady', fast: 'fast', quick: 'fast', rapid: 'fast' },
+  comms: { signals: 'signals', signal: 'signals', 'hand signals': 'signals', verbal: 'verbal', verbally: 'verbal', talks: 'verbal', both: 'both' },
+  approach: { open: 'open', lap: 'lap', laparoscopic: 'lap', laparoscopy: 'lap', robotic: 'robotic', robot: 'robotic', 'robotic assisted': 'robotic', arthroscopic: 'arthroscopic', scope: 'arthroscopic', endoscopic: 'endoscopic', thoracoscopic: 'thoracoscopic', vats: 'thoracoscopic', percutaneous: 'percutaneous', perc: 'percutaneous' },
+};
+const PATIENT = {};
+// One filed detail, made safe and in the card's own words, or null if it doesn't fit.
+function fit(c) {
+  if (!c || typeof c !== 'object') return null;
+  const spot = SPOTS[c.field];
+  if (!spot) return null;
+  let op = ['set', 'add', 'remove'].includes(c.op) ? c.op : 'add';
+  let value = clip(c.value, spot.kind === 'note' ? 400 : 160);
+  if (!value) return null;
+  if (PATIENT_RE.test(value)) return PATIENT;
+  if (spot.kind === 'glove') {
+    const m = value.replace(/½/g, '.5').replace(/\s+1\/2\b/g, '.5').match(/\b([5-9](?:\.5)?)\b/);
+    if (!m || !GLOVES.includes(m[1])) return null;
+    return { doc: spot.doc, field: c.field, op: 'set', value: m[1] };
+  }
+  if (spot.kind === 'one') {
+    const k = norm(value).replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = SAY_AS[c.field] || {};
+    const v = words[k] || (spot.opts.includes(k) ? k : '') || Object.keys(words).filter(w => w.length > 1).map(w => (new RegExp('\\b' + w + '\\b').test(k) ? words[w] : '')).find(Boolean) || '';
+    if (!v || !spot.opts.includes(v)) return null;
+    return { doc: spot.doc, field: c.field, op: 'set', value: v };
+  }
+  if (spot.kind === 'list' && op === 'set') op = 'add';
+  if (spot.kind === 'note' && op === 'set') op = 'add';
+  return { doc: spot.doc, field: c.field, op, value };
+}
+// What Claude filed, checked against the refs it was given. Groups about the same surgeon and card
+// are put together. Returns { patient, unreadable, groups: [{ sid, sname, pid, pname, changes }], unsure }.
+export function parseReply(input, refs, docs) {
+  const out = { patient: false, unreadable: false, groups: [], unsure: [] };
+  if (!input || typeof input !== 'object') { out.unreadable = true; return out; }
+  if (input.patient_info === true) { out.patient = true; return out; }
+  const unsure = (Array.isArray(input.unsure) ? input.unsure : []).filter(x => typeof x === 'string').map(x => clip(x, 120)).filter(Boolean).slice(0, 12);
+  if (unsure.some(x => PATIENT_RE.test(x))) { out.patient = true; return out; }
+  const byKey = new Map();
+  for (const g of (Array.isArray(input.groups) ? input.groups : []).slice(0, 30)) {
+    if (!g || typeof g !== 'object') continue;
+    let sid = refs.S.get(clip(g.surgeon_ref, 10).toUpperCase()) || '';
+    const pid = refs.P.get(clip(g.card_ref, 10).toUpperCase()) || '';
+    const p = pid ? docs.procedures.get(pid) : null;
+    if (p && p.surgeonId && docs.surgeons.has(p.surgeonId)) sid = p.surgeonId;   // the card decides whose it is
+    const sname = clip(g.surgeon_name, 80), pname = clip(g.card_name, 80);
+    const changes = [];
+    for (const c of (Array.isArray(g.changes) ? g.changes : []).slice(0, 80)) {
+      const n = fit(c);
+      if (n === PATIENT) return { patient: true, unreadable: false, groups: [], unsure: [] };
+      if (n) changes.push(n);
+    }
+    if (!changes.length) continue;
+    const key = (sid || 'n:' + norm(sname)) + '|' + (pid || (changes.some(c => c.doc === 'procedures') ? 'n:' + norm(pname) : ''));
+    const have = byKey.get(key);
+    if (have) have.changes.push(...changes);
+    else byKey.set(key, { sid, sname, pid: p ? pid : '', pname, changes });
+  }
+  out.groups = [...byKey.values()];
+  out.unsure = unsure;
+  out.unreadable = input.readable === false && !out.groups.length;
+  return out;
+}
+
+/* ---------- Finding the card without a ref ---------- */
+const TITLES = /\b(?:dr|doctor|md|dpm|facs|phd)\b\.?/g;
+function nameWords(n) { return norm(n).replace(/[.,]/g, ' ').replace(TITLES, ' ').split(/\s+/).filter(w => w.length > 1); }
+// surgeons: [[id, s]]. The one surgeon with that last name (and first initial, if two share it).
+export function matchSurgeon(name, surgeons) {
+  const w = nameWords(name);
+  if (!w.length) return '';
+  const last = w[w.length - 1];
+  let hits = surgeons.filter(([, s]) => nameWords(s.name).includes(last));
+  if (hits.length > 1 && w.length > 1) hits = hits.filter(([, s]) => (nameWords(s.name)[0] || '')[0] === w[0][0]);
+  return hits.length === 1 ? hits[0][0] : '';
+}
+const SHORT = { lap: 'laparoscopic', chole: 'cholecystectomy', appy: 'appendectomy', ex: 'exploratory', tka: 'total knee arthroplasty', tha: 'total hip arthroplasty', tkr: 'total knee arthroplasty', thr: 'total hip arthroplasty', acl: 'anterior cruciate ligament', orif: 'open reduction internal fixation', tah: 'total abdominal hysterectomy', tlh: 'total laparoscopic hysterectomy', bso: 'bilateral salpingo oophorectomy', 'c-section': 'cesarean section', csection: 'cesarean section', lumpy: 'lumpectomy', ih: 'inguinal hernia', vh: 'ventral hernia', robotic: 'robotic', rob: 'robotic', bil: 'bilateral', rt: 'right', lt: 'left' };
+function cardWords(n) {
+  return norm(n).replace(/[^a-z0-9 -]+/g, ' ').split(/\s+/).filter(Boolean)
+    .flatMap(w => (SHORT[w] || w).split(' ')).filter(w => w.length > 2 && !['and', 'the', 'with', 'repair'].includes(w));
+}
+// procs: [[id, p]] for one surgeon. The card whose name shares the most words, if it's clear.
+export function matchCard(name, procs) {
+  const a = cardWords(name);
+  if (!a.length) return '';
+  let best = '', score = 0, tie = false;
+  for (const [id, p] of procs) {
+    const b = cardWords(p.name);
+    if (!b.length) continue;
+    const shared = a.filter(w => b.includes(w)).length;
+    const s = shared / Math.max(a.length, b.length);
+    if (s > score) { best = id; score = s; tie = false; }
+    else if (s === score && s > 0) tie = true;
+  }
+  return score >= 0.5 && !tie ? best : '';
+}

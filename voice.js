@@ -271,7 +271,8 @@ export function parse(text, ctx) {
 
 /* ---------- Only what would really change ---------- */
 const LINE_FIELDS = new Set(['trays', 'instruments', 'hold', 'sutures', 'meds', 'machines', 'loaners']);
-function settle(list, ctx) {
+// Also used for notes read from a photo (reader.js), which come in the same shape.
+export function settle(list, ctx) {
   const docs = { surgeons: ctx.surgeon || {}, procedures: ctx.procedure || {} };
   const seen = new Set();
   const out = [];

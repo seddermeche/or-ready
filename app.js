@@ -9,10 +9,11 @@ import * as P from './print.js';
 import * as HL from './hospitals.js';
 import * as HX from './history.js';
 import * as V from './voice.js';
+import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -78,6 +79,7 @@ const state = {
   pulled: {},           // procedure id -> Set of checked pull-list items (this visit only)
   dayPulls: {},         // 'YYYY-MM-DD' -> ticked items on that day's pull list
   hospitalNotes: {},    // hospital id -> notes for a nurse's first shift there (phone numbers, places, good to know)
+  readKey: '',          // the Claude key for Read my notes: on this phone only, never in backups or links
   pullRoom: '',         // the room the day's pull list shows ('' = all rooms)
   view: { name: 'home' },
 };
@@ -265,11 +267,11 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes, readKey] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
       store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}), store.getMeta('dayPulls', {}),
-      store.getMeta('hospitalNotes', {}),
+      store.getMeta('hospitalNotes', {}), store.getMeta('readKey', ''),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
@@ -281,6 +283,7 @@ async function boot() {
     state.cases = cases && typeof cases === 'object' && !Array.isArray(cases) ? cases : {};
     state.dayPulls = dayPulls && typeof dayPulls === 'object' && !Array.isArray(dayPulls) ? dayPulls : {};
     state.hospitalNotes = hospitalNotes && typeof hospitalNotes === 'object' && !Array.isArray(hospitalNotes) ? hospitalNotes : {};
+    state.readKey = typeof readKey === 'string' ? readKey : '';
     state.storage = 'device';
   } catch (e) {
     state.storage = 'memory';
@@ -468,7 +471,9 @@ function leaveMissing() {
   goHome();
 }
 function updateFab() {
-  $('#fab').hidden = !(state.view.name === 'home' && state.ready && state.surgeons.size > 0);
+  const show = state.view.name === 'home' && state.ready && state.surgeons.size > 0;
+  $('#fab').hidden = !show;
+  $('#fab-notes').hidden = !show;
 }
 function updateBarScrolled() {
   const bar = $('#bar');
@@ -665,6 +670,7 @@ function emptyHome() {
     h('p', { class: 'empty-s' }, 'Add a surgeon, then a card for each procedure. Start from a standard card and change only what’s different.'),
     h('div', { class: 'empty-actions' },
       h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openSurgeonSheet(null) }, icon('plus'), 'Add your first surgeon'),
+      h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openNotesSheet() }, icon('camera'), 'Read your notes'),
       (homeDirectory() || {}).count ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openSurgeonList() }, icon('layers'), 'Pick from the hospital surgeon list') : null,
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: addSamples }, 'See sample cards')));
 }
@@ -1421,6 +1427,298 @@ function openVoiceSheet(sid, pid) {
     } catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
     ctl.close(false);
     toast(plural(picked.length, 'change') + ' saved');
+  }
+}
+
+/* ---------- Read my notes ---------- */
+// A photo of the nurse's own notes: Claude reads the handwriting and says which surgeon and card
+// each detail belongs on. She checks where each part goes, unticks anything wrong, and Save puts the
+// rest on the cards with the change history, the same as Say what changed. The photo isn't kept.
+const READ_LABELS = { tips: 'Private tips' };
+const READ_ERRORS = {
+  key: 'That Claude key didn’t work. Paste it again.',
+  credit: 'The Anthropic account for this key is out of credit. Add credit, then try again.',
+  busy: 'Claude is busy right now. Try again in a minute.',
+  'too-big': 'That was too much at once. Try one page at a time.',
+  photo: 'That photo couldn’t be opened. Take it again, or try a screenshot.',
+  offline: 'Reading needs signal. Try again when you’re connected.',
+  network: 'Couldn’t reach Claude. Check your signal and try again.',
+  slow: 'That took too long. Check your signal and try again.',
+  other: 'Something went wrong reading that. Try again.',
+};
+// Typing in these isn't an unsaved change to the sheet.
+function hushInput(el) { const stop = e => e.stopPropagation(); el.addEventListener('input', stop); el.addEventListener('change', stop); return el; }
+async function setReadKey(v) {
+  state.readKey = v;
+  if (state.storage === 'device') { try { await store.setMeta('readKey', v); } catch (e) { /* kept for this visit */ } }
+}
+function keyForm(onSaved) {
+  const input = hushInput(h('input', { class: 'input', type: 'password', id: 'read-key', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'sk-ant-…', 'aria-label': 'Claude API key' }));
+  const err = h('p', { class: 'err', role: 'alert', hidden: true });
+  const save = async () => {
+    const v = input.value.trim();
+    if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v)) { err.textContent = 'That doesn’t look like a Claude key. It starts with sk-ant-.'; err.hidden = false; input.focus(); return; }
+    err.hidden = true;
+    await setReadKey(v);
+    onSaved();
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  return h('div', { class: 'rd-key' }, input, err, h('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'read-key-save', onclick: save }, icon('lock'), 'Save the key on this phone'));
+}
+function notesSettings() {
+  const box = h('div', { class: 'rd-key' });
+  const paint = () => {
+    if (state.readKey) put(box,
+      h('p', { class: 'hint key-line' }, icon('lock'), h('span', null, 'Claude key saved on this phone, ending ', h('b', null, state.readKey.slice(-4)), '. It’s never in backups or links.')),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'read-key-remove', onclick: async () => { await setReadKey(''); paint(); toast('Key removed from this phone'); } }, icon('trash'), 'Remove the key'));
+    else put(box, h('p', { class: 'hint' }, 'To turn it on, paste a Claude API key once.'), keyForm(() => { paint(); toast('Key saved on this phone'); }));
+  };
+  paint();
+  return h('section', { class: 'group', id: 'set-notes' },
+    h('h3', { class: 'group-h' }, 'Read my notes'),
+    h('p', null, 'Take a photo of your own notes and Claude, an AI from Anthropic, reads the handwriting and puts each detail on the right card. You check everything before it saves, and the photo isn’t kept. Each photo costs about 1 to 2 cents on the Anthropic account the key belongs to.'),
+    box);
+}
+function allSurgeons() { return [...state.surgeons].sort((a, b) => sortKey(a[1].name).localeCompare(sortKey(b[1].name))); }
+function newSurgeonDoc(name, at) {
+  const blank = { hand: '', side: '', pace: '', comms: '', gloveSize: '', gloveNotes: '', gown: '', roomTemp: '', lighting: '', music: '', temper: '', quizzes: '', learners: '', anticipate: '', timeout: '', tips: '', hobbies: '', food: '', pets: '', petName: '' };
+  // The hospital she's filtering by, or the one all her surgeons share.
+  const real = [...state.surgeons.values()].filter(s => !s.sample && s.hospital);
+  const pool = state.hospital ? real.filter(s => norm(s.hospital) === norm(state.hospital)) : real;
+  const one = pool.length && pool.every(s => norm(s.hospital) === norm(pool[0].hospital)) ? pool[0] : null;
+  return Object.assign(blank, { name, specialty: '', hospital: one ? one.hospital : '', hospitalId: one ? one.hospitalId || '' : '', createdAt: at, updatedAt: at, history: [{ at, by: state.me, created: true }] });
+}
+function newCardDoc(name, sid, at) {
+  const doc = { surgeonId: sid, templateId: null, name, specimenHandling: [], photos: [], photoLabels: {}, createdAt: at, updatedAt: at };
+  for (const [f, , type] of HX.FIELDS.procedures) if (!(f in doc) && type !== 'photos') doc[f] = type.startsWith('multi:') ? [] : '';
+  return doc;
+}
+// Like V.apply, with note fields (private tips, card notes) kept one line per note.
+function applyRead(changes, s, p) {
+  const notes = changes.filter(c => (R.SPOTS[c.field] || {}).kind === 'note');
+  const out = V.apply(changes.filter(c => !notes.includes(c)), s, p);
+  for (const c of notes) {
+    const k = c.doc === 'surgeons' ? 'surgeon' : 'procedure';
+    const base = c.doc === 'surgeons' ? s : p;
+    if (!base) continue;
+    if (!out[k]) out[k] = Object.assign({}, base);
+    const d = out[k];
+    const ls = String(d[c.field] || '').split('\n').map(x => x.trim()).filter(Boolean);
+    if (c.op === 'remove') d[c.field] = ls.filter(l => norm(l) !== norm(c.value)).join('\n');
+    else if (!ls.some(l => norm(l) === norm(c.value))) d[c.field] = ls.concat([c.value]).join('\n');
+  }
+  return out;
+}
+function openNotesSheet() {
+  let ctl = null, ctrl = null, stopWhy = '', closed = false;
+  let phase = state.readKey ? 'start' : 'key';
+  let note = '';          // why the last try didn't work
+  let stop = '';          // 'patient', 'unreadable' or 'nothing'
+  let groups = [], unsure = [], shots = [];
+  const off = new Set();  // rows the nurse unticked
+  const keyOf = c => c.doc + '|' + c.field + '|' + c.op + '|' + norm(c.value);
+  const picker = hushInput(h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', id: 'read-file' }));
+  picker.addEventListener('change', () => {
+    const files = [...(picker.files || [])];
+    picker.value = '';
+    if (files.length) read(files);
+  });
+  const body = h('div', { class: 'form rd' });
+  const pick = () => picker.click();
+  const dropShots = () => { shots.forEach(u => URL.revokeObjectURL(u)); shots = []; };
+  const sOk = g => !!g.sel.s && g.sel.s !== 'skip';
+  const usable = (g, c) => sOk(g) && (c.doc === 'surgeons' || (!!g.sel.p && g.sel.p !== 'skip'));
+
+  function paint() {
+    const saveBtn = $('#sheet-save');   // kept in place so the title stays centered
+    if (saveBtn) { saveBtn.style.visibility = phase === 'review' ? '' : 'hidden'; saveBtn.disabled = phase !== 'review'; }
+    if (phase === 'key') put(body,
+      h('p', { class: 'form-for' }, 'Snap your notes and each detail goes on the right surgeon’s card.'),
+      note ? callout('stop', null, note) : null,
+      h('section', { class: 'group' },
+        h('h3', { class: 'group-h' }, 'One-time setup'),
+        h('p', null, 'Claude, an AI from Anthropic, reads the handwriting. Paste a Claude API key once. It stays on this phone and is never in backups or links.'),
+        keyForm(() => { note = ''; phase = 'start'; paint(); })));
+    else if (phase === 'start') put(body,
+      h('p', { class: 'form-for' }, 'Snap a page of your notes. Each detail goes on the right surgeon’s card.'),
+      note ? callout('stop', null, note) : null,
+      h('button', { class: 'btn btn-pink btn-block rd-go', type: 'button', id: 'read-go', onclick: pick }, icon('camera'), 'Take a photo of your notes'),
+      callout('warn', 'No patient, no photo.', 'Only your own notes about surgeons. No patient names, stickers or paperwork.'),
+      h('p', { class: 'hint' }, 'Claude reads it and you check it. Nothing changes until you tap Save, and the photo isn’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
+      picker);
+    else if (phase === 'reading') put(body,
+      h('div', { class: 'rd-shots' }, shots.map(u => h('img', { src: u, alt: '' }))),
+      h('p', { class: 'rd-wait', role: 'status' }, h('span', { class: 'rd-spin', 'aria-hidden': 'true' }), 'Reading your notes…'),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => { stopWhy = 'stopped'; if (ctrl) ctrl.abort(); } }, 'Stop'));
+    else if (phase === 'stop') put(body,
+      stop === 'patient' ? callout('stop', 'Patient information.', 'This photo looks like it shows a patient’s name, number or sticker, so nothing went on your cards. Cover that part, or copy just your surgeon notes, and try again.')
+        : stop === 'unreadable' ? callout('warn', 'Couldn’t read that.', 'Try again closer, with the page flat and in good light. One page at a time works best.')
+        : callout('info', 'No surgeon details found.', 'Nothing in these notes looked like gloves, sutures, setup or other card details.'),
+      unsure.length ? unsurePart() : null,
+      h('button', { class: 'btn btn-pink btn-block rd-go', type: 'button', onclick: pick }, icon('camera'), 'Try another photo'),
+      picker);
+    else put(body,
+      h('p', { class: 'form-for' }, 'Here’s what I read. Check where each part goes, untick anything I got wrong, then tap Save.'),
+      groups.map(groupPart),
+      unsure.length ? unsurePart() : null,
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: pick }, icon('camera'), 'Read a different photo instead'),
+      picker);
+  }
+  function unsurePart() {
+    return h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, 'Couldn’t place these'),
+      h('ul', { class: 'rd-unsure' }, unsure.map(u => h('li', null, u))),
+      h('p', { class: 'hint' }, 'Add them to a card yourself if they matter.'));
+  }
+  function prepGroup(g, i) {
+    const sid = g.sid && state.surgeons.has(g.sid) ? g.sid : R.matchSurgeon(g.sname, allSurgeons());
+    const hasCard = g.changes.some(c => c.doc === 'procedures');
+    let pid = '';
+    if (hasCard && sid) pid = g.pid && (state.procedures.get(g.pid) || {}).surgeonId === sid ? g.pid : R.matchCard(g.pname, procsFor(sid));
+    return { id: 'g' + i, sname: g.sname, pname: g.pname, raw: g.changes, hasCard, rows: [],
+      sel: { s: sid || (g.sname ? 'new' : ''), p: hasCard ? (pid || (g.pname ? 'new' : '')) : '' } };
+  }
+  // What would really change on the card it's going to (nothing already there).
+  function rowsOf(g) {
+    const s = sOk(g) && g.sel.s !== 'new' ? state.surgeons.get(g.sel.s) || {} : {};
+    const p = g.sel.p && g.sel.p !== 'new' && g.sel.p !== 'skip' ? state.procedures.get(g.sel.p) || {} : {};
+    return V.settle(g.raw.map(c => Object.assign({}, c)), { surgeon: s, procedure: p });
+  }
+  function choose(opts, value, label, onPick) {
+    const sel = h('select', { class: 'ph-sel rd-sel' + (value && value !== 'skip' ? ' is-set' : ''), 'aria-label': label },
+      opts.map(([v, l]) => h('option', { value: v, selected: v === value ? true : null }, l)));
+    sel.addEventListener('change', () => onPick(sel.value));
+    return sel;
+  }
+  function whoSelect(g) {
+    const opts = [];
+    if (!g.sel.s) opts.push(['', 'Which surgeon?']);
+    if (g.sname) opts.push(['new', 'New surgeon: ' + g.sname]);
+    for (const [id, s] of allSurgeons()) opts.push([id, s.name || 'Surgeon']);
+    opts.push(['skip', 'Don’t save these']);
+    return choose(opts, g.sel.s, 'Surgeon' + (g.sname ? ', the notes say ' + g.sname : ''), v => {
+      g.sel.s = v;
+      if (g.hasCard) {
+        const pid = v && v !== 'new' && v !== 'skip' ? R.matchCard(g.pname, procsFor(v)) : '';
+        g.sel.p = v === 'skip' ? '' : (pid || (g.pname ? 'new' : ''));
+      }
+      paint();
+    });
+  }
+  function cardSelect(g) {
+    const opts = [];
+    if (!g.sel.p) opts.push(['', 'Which card?']);
+    if (g.pname) opts.push(['new', 'New card: ' + g.pname]);
+    if (sOk(g) && g.sel.s !== 'new') for (const [id, p] of procsFor(g.sel.s)) opts.push([id, p.name || 'Card']);
+    opts.push(['skip', 'Don’t save the card details']);
+    return choose(opts, g.sel.p, 'Card' + (g.pname ? ', the notes say ' + g.pname : ''), v => { g.sel.p = v; paint(); });
+  }
+  function groupPart(g) {
+    g.rows = rowsOf(g);
+    const need = !g.sel.s ? 'Pick the surgeon these notes are about.'
+      : sOk(g) && g.hasCard && !g.sel.p ? 'Pick the card for the procedure details.' : '';
+    return h('section', { class: 'group rd-group' },
+      h('div', { class: 'rd-where' }, whoSelect(g), g.hasCard ? cardSelect(g) : null),
+      need ? h('p', { class: 'hint rd-need' }, icon('info'), need) : null,
+      g.rows.length ? h('div', { class: 'list vc-items' }, g.rows.map((c, i) => rowOf(g, c, i)))
+        : h('p', { class: 'muted' }, 'All of this is already on the card.'));
+  }
+  function rowOf(g, c, i) {
+    const k = g.id + '|' + keyOf(c);
+    const ok = usable(g, c);
+    const id = 'rd-' + g.id + '-' + i;
+    const box = h('input', { type: 'checkbox', id, class: 'sr-only', checked: ok && !off.has(k), disabled: !ok });
+    box.addEventListener('change', () => { if (box.checked) off.delete(k); else off.add(k); });
+    const v = fmtField(c.doc, c.field, c.value);
+    const what = c.op === 'add' ? h('span', { class: 'chg-add' }, '+ ' + v)
+      : c.op === 'remove' ? h('span', { class: 'chg-del' }, '− ' + v)
+      : [c.from ? [h('s', { class: 'chg-from' }, fmtField(c.doc, c.field, c.from)), h('span', { class: 'chg-arrow', 'aria-hidden': 'true' }, ' → ')] : null, h('b', null, v)];
+    return h('label', { class: 'vc-item' + (ok ? '' : ' is-off'), for: id }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
+      h('span', { class: 'vc-txt' },
+        h('span', { class: 'chg-l' }, c.field === 'tips' ? icon('lock') : null, (READ_LABELS[c.field] || c.label) + (g.hasCard ? ' · ' + (c.doc === 'surgeons' ? 'Surgeon' : 'Card') : '')),
+        h('span', { class: 'vc-v' }, what)));
+  }
+
+  async function read(files) {
+    if (!state.readKey) { phase = 'key'; paint(); return; }
+    files = files.filter(f => !f.type || /^image\//.test(f.type)).slice(0, R.MAX_PHOTOS);
+    if (!files.length) { note = READ_ERRORS.photo; phase = 'start'; paint(); return; }
+    dropShots();
+    shots = files.map(f => URL.createObjectURL(f));
+    phase = 'reading'; note = ''; stopWhy = '';
+    paint();
+    ctrl = new AbortController();
+    const timer = setTimeout(() => { stopWhy = 'slow'; if (ctrl) ctrl.abort(); }, 90000);
+    try {
+      const images = [];
+      for (const f of files) images.push(await R.shrink(f));
+      if (stopWhy) throw Object.assign(new Error(stopWhy), { code: stopWhy });
+      const list = R.cardList(allSurgeons(), [...state.procedures]);
+      const answer = await R.read({ key: state.readKey, images, cards: list.text, signal: ctrl.signal });
+      const got = R.parseReply(answer, list, { surgeons: state.surgeons, procedures: state.procedures });
+      off.clear();
+      unsure = got.unsure;
+      if (got.patient) { phase = 'stop'; stop = 'patient'; groups = []; unsure = []; }
+      else if (!got.groups.length) { phase = 'stop'; stop = got.unreadable ? 'unreadable' : 'nothing'; groups = []; }
+      else { groups = got.groups.map(prepGroup); phase = 'review'; if (ctl) ctl.markDirty(); }
+    } catch (e) {
+      const code = stopWhy || (e && e.code) || 'other';
+      if (code === 'stopped') { phase = 'start'; note = ''; }
+      else if (code === 'key') { phase = 'key'; note = READ_ERRORS.key; }
+      else { phase = 'start'; note = READ_ERRORS[code] || READ_ERRORS.other; }
+    } finally {
+      clearTimeout(timer);
+      ctrl = null;
+      dropShots();
+    }
+    if (!closed) paint();
+  }
+
+  ctl = openSheet({
+    title: 'Read my notes', body, onSave: save,
+    onClose: () => { closed = true; if (ctrl) { stopWhy = 'stopped'; ctrl.abort(); } dropShots(); },
+  });
+  paint();
+
+  async function save() {
+    if (phase !== 'review') return;
+    const plan = [];
+    for (const g of groups) {
+      const picked = (g.rows || []).filter(c => usable(g, c) && !off.has(g.id + '|' + keyOf(c)));
+      if (picked.length) plan.push([g, picked]);
+    }
+    if (!plan.length) { toast('Nothing ticked to save.'); return; }
+    ctl.setBusy(true);
+    const at = nowIso();
+    const madeS = new Map(), madeP = new Map();
+    const went = [];
+    let n = 0;
+    try {
+      for (const [g, picked] of plan) {
+        let sid = g.sel.s;
+        if (sid === 'new') {
+          const k = norm(g.sname);
+          if (madeS.has(k)) sid = madeS.get(k);
+          else { sid = newId(); await saveDoc('surgeons', sid, newSurgeonDoc(g.sname, at)); madeS.set(k, sid); }
+        }
+        const s0 = state.surgeons.get(sid);
+        let pid = picked.some(c => c.doc === 'procedures') ? g.sel.p : '', p0 = null, fresh = false;
+        if (pid === 'new') {
+          const k = sid + '|' + norm(g.pname);
+          if (madeP.has(k)) { pid = madeP.get(k); p0 = state.procedures.get(pid); }
+          else { pid = newId(); p0 = newCardDoc(g.pname, sid, at); fresh = true; madeP.set(k, pid); }
+        } else if (pid) p0 = state.procedures.get(pid);
+        const next = applyRead(picked, s0, p0);
+        if (next.surgeon) { next.surgeon.updatedAt = at; HX.record('surgeons', s0, next.surgeon, state.me, at); await saveDoc('surgeons', sid, next.surgeon); }
+        if (next.procedure) { next.procedure.updatedAt = at; HX.record('procedures', fresh ? null : p0, next.procedure, state.me, at); await saveDoc('procedures', pid, next.procedure); }
+        n += picked.length;
+        const to = pid ? 'procedure:' + pid : 'surgeon:' + sid;
+        if (!went.includes(to)) went.push(to);
+      }
+    } catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    toast(plural(n, 'change') + ' saved' + (went.length > 1 ? ' across ' + went.length + ' cards' : ''));
+    if (went.length === 1) { const [name, id] = went[0].split(':'); go({ name, id }); }
   }
 }
 
@@ -3722,6 +4020,7 @@ function openSettings(focusKey) {
       status, backupBtn, saveAgain,
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => restoreInput.click() }, icon('upload'), 'Restore from a backup file'),
       restoreInput, restoreConfirm),
+    notesSettings(),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Privacy'),
       h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips, small talk (hobbies, food, pets) and case check-ins stay on this phone.')),
@@ -3851,6 +4150,7 @@ function openMenu() {
       h('div', { class: 'menu-group' },
         item('calendar', 'My cases', [today ? 'Today ' + today : '', tomorrow ? 'Tomorrow ' + tomorrow : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
+        item('camera', 'Read my notes', 'Snap your notes onto the right cards', () => openNotesSheet()),
         item('layers', 'Hospital surgeon lists', 'Surgeons and notes for each hospital', () => openSurgeonList()),
         item('qr', 'Add from a link', 'Anything a nurse sent you', () => openPasteSheet()),
         item('scissors', 'Instrument pictures', 'What each instrument looks like', () => openArtGuide())),
@@ -3973,6 +4273,10 @@ function start() {
   const fab = $('#fab');
   put(fab, icon('plus'), 'Add surgeon');
   fab.addEventListener('click', () => openSurgeonSheet(null));
+  const fabNotes = $('#fab-notes');
+  put(fabNotes, icon('camera'), h('span', { class: 'fab-l' }, 'Read notes'));
+  fabNotes.setAttribute('aria-label', 'Read my notes');
+  fabNotes.addEventListener('click', () => openNotesSheet());
   window.addEventListener('scroll', updateBarScrolled, { passive: true });
   // No signal in the OR is normal: everything is saved on the phone. Home just says "Offline".
   const net = () => { const on = navigator.onLine !== false; if (on !== state.online) { state.online = on; paintCount(); } };
