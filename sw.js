@@ -1,7 +1,7 @@
 // OR Ready service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v11';
+const VERSION = 'or-ready-v12';
 // Hospital surgeon lists live in their own cache, so an app update never deletes the ones
 // a nurse already opened (they keep working in the OR with no signal).
 const LISTS = 'or-ready-surgeon-lists';

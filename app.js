@@ -9,7 +9,7 @@ import * as P from './print.js';
 import * as HL from './hospitals.js';
 import * as HX from './history.js';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -37,6 +37,16 @@ const OPTS = {
   handling: C.SPECIMEN_HANDLING,
 };
 const TIMEOUT_TONE = { always: 'ok', rushes: 'warn', skips: 'stop' };
+// Case check-ins: a few private taps after a case. A surgeon's pattern shows only after
+// PATTERN_AFTER cases, so one good or bad day doesn't decide it, and uses the last PATTERN_WINDOW.
+const CHECK = {
+  patience: [['patient', 'Patient'], ['okay', 'Okay'], ['impatient', 'Impatient']],
+  delays: [['calm', 'Stays calm'], ['frustrated', 'Gets frustrated'], ['loses-it', 'Loses temper']],
+  talk: [['chatty', 'Chatty'], ['needed', 'Talks when needed'], ['quiet', 'Quiet']],
+};
+const CHECK_LABELS = { mood: 'Mood', patience: 'Patience', delays: 'When something’s late or missing', talk: 'Talk' };
+const PATTERN_AFTER = 3;
+const PATTERN_WINDOW = 20;
 const HUES = [214, 336, 262, 196, 24, 300, 232, 8];
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 // What a setup photo shows. The label prints under the photo.
@@ -112,6 +122,7 @@ const ICONS = {
   layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/>',
   printer: '<path d="M7 9V3h10v6"/><path d="M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9.5 9.5h.01M14.5 9.5h.01"/>',
   home: '<path d="M4 11 12 4.5l8 6.5"/><path d="M6 9.5V20h4.5v-5.5h3V20H18V9.5"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
@@ -140,6 +151,43 @@ function matches(hay, q) {
 function gloveText(v) { return v ? String(v).replace(/\.5$/, '½') : ''; }
 function lab(group, v) { const o = (OPTS[group] || []).find(x => x[0] === v); return o ? o[1] : ''; }
 function temperOf(v) { return TEMPERS.find(t => t.v === v) || null; }
+// The face shown for a surgeon: the one you picked, or else the one their check-ins point to.
+function faceOf(s) {
+  const t = temperOf(s && s.temper);
+  if (t) return t;
+  const m = casePattern(s).mood;
+  const top = m && m.word !== 'Varies' ? temperOf(m.top) : null;
+  return top ? Object.assign({}, top, { l: m.word + ' ' + top.l.toLowerCase() }) : null;
+}
+/* ---------- Case check-ins and the pattern they add up to ---------- */
+function checkinsOf(s) { return Array.isArray(s && s.checkins) ? s.checkins : []; }
+// For each question: how often each answer came up in the recent cases, and the usual one.
+function casePattern(s) {
+  const list = checkinsOf(s).slice(-PATTERN_WINDOW);
+  const tally = (key, values) => {
+    const answered = list.filter(c => c[key] && values.includes(c[key]));
+    if (answered.length < PATTERN_AFTER) return null;
+    const counts = values.map(v => [v, answered.filter(c => c[key] === v).length]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    const [top, n] = counts[0];
+    const share = n / answered.length;
+    // Usually: most of the time. Often: the most common answer by a clear margin. Otherwise it varies.
+    const word = share >= 0.6 ? 'Usually' : (share >= 0.4 && (counts.length < 2 || counts[1][1] < n)) ? 'Often' : 'Varies';
+    return { top, n, of: answered.length, counts, word };
+  };
+  return {
+    total: checkinsOf(s).length,
+    recent: list.length,
+    mood: tally('mood', TEMPERS.map(t => t.v)),
+    patience: tally('patience', CHECK.patience.map(x => x[0])),
+    delays: tally('delays', CHECK.delays.map(x => x[0])),
+    talk: tally('talk', CHECK.talk.map(x => x[0])),
+  };
+}
+function checkLabel(key, v) {
+  if (key === 'mood') { const t = temperOf(v); return t ? t.e + ' ' + t.l : ''; }
+  const o = (CHECK[key] || []).find(x => x[0] === v);
+  return o ? o[1] : '';
+}
 function nameParts(name) { return String(name || '').trim().replace(/^dr\.?\s+/i, '').split(/\s+/).filter(Boolean); }
 function initials(name) {
   const p = nameParts(name);
@@ -393,7 +441,7 @@ function backLabel() {
 
 /* ---------- Shared pieces ---------- */
 function avatar(s, size) {
-  const t = size === 'xs' ? null : temperOf(s && s.temper);
+  const t = size === 'xs' ? null : faceOf(s);
   return h('span', { class: 'av av-' + size, style: '--h:' + hue(s && s.name), 'aria-hidden': 'true' },
     initials(s && s.name),
     t ? h('span', { class: 'av-mood' }, t.e) : null);
@@ -668,7 +716,7 @@ function paintSurgeon() {
   const id = state.view.id;
   const s = state.surgeons.get(id);
   if (!s) { put(inner, banners(), skeletonList()); return; }
-  const t = temperOf(s.temper);
+  const t = faceOf(s);
   const edit = key => () => openSurgeonSheet(id, null, key);
   put(inner,
     banners(),
@@ -686,6 +734,7 @@ function paintSurgeon() {
       roomPart(s, edit),
       stylePart(s, edit),
       part(h('span', { class: 'lab' }, icon('lock'), 'Private tips'), s.tips ? h('p', { class: 'tips' }, s.tips) : addLine('Add tips only you will see', edit('tips')))),
+    checkinSection(id, s),
     procsSection(id),
     historySection(sourcesForSurgeon(id), 'Changes · ' + shortName(s.name)));
 }
@@ -756,7 +805,7 @@ function paintProcedure() {
   if (!p) { put(inner, banners(), skeletonList()); return; }
   if (lastRecent !== id) { lastRecent = id; rememberRecent(id); }
   const s = state.surgeons.get(p.surgeonId) || {};
-  const t = temperOf(s.temper);
+  const t = faceOf(s);
   const edit = key => () => openProcSheet(id, null, key);
   const quick = [
     approachText(p) ? chip(approachText(p), 'accent') : null,
@@ -808,6 +857,9 @@ function paintProcedure() {
     canEdit() && missing.length ? h('section', { class: 'more' },
       h('h2', { class: 'sec-h' }, 'Add to this card'),
       h('div', { class: 'more-chips' }, missing.map(([label, key]) => h('button', { class: 'more-chip', type: 'button', onclick: edit(key) }, icon('plus'), label)))) : null,
+    canEdit() && state.surgeons.has(p.surgeonId) ? h('section', { class: 'case-cta' },
+      h('button', { class: 'btn btn-pink btn-block', type: 'button', onclick: () => openCheckinSheet(p.surgeonId, id) }, icon('smile'), 'Case done? Log how ' + shortName(s.name) + ' was'),
+      h('p', { class: 'hint' }, icon('lock'), 'Private. A few taps after each case build up their pattern.')) : null,
     historySection(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card')),
     h('section', { class: 'print-cta' },
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => openPrintSheet(id) }, icon('printer'), 'Print this card')));
@@ -1059,7 +1111,7 @@ function openHistorySheet(sources, title) {
               paint();
             } }, icon('undo'), 'Undo this change') : null);
         })))) : h('p', { class: 'muted' }, 'No changes yet. From now on, every edit shows up here.'),
-      h('p', { class: 'hint hist-note' }, icon('info'), 'Changes are saved with the card, so they come along in backups. Temper faces and private tips are never listed.'));
+      h('p', { class: 'hint hist-note' }, icon('info'), 'Changes are saved with the card, so they come along in backups. Temper faces, private tips and case check-ins are never listed.'));
   };
   paint();
   openSheet({ title: title || 'Changes', body, viewOnly: true });
@@ -1104,6 +1156,129 @@ function paintChanges() {
       : h('div', { class: 'empty' },
           h('p', { class: 'empty-t' }, 'No changes yet'),
           h('p', { class: 'empty-s' }, 'When a card is edited, it shows up here with what changed, when, and who changed it.')));
+}
+
+/* ---------- Case check-ins: the screens ---------- */
+function cap(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+function caseProcName(c) { const p = c && c.procId ? state.procedures.get(c.procId) : null; return p ? p.name : ''; }
+const CHECK_TONE = { impatient: 'warn', frustrated: 'warn', 'loses-it': 'stop' };
+function patternValue(key, v) {
+  const label = checkLabel(key, v.top);
+  const text = v.word === 'Varies' ? 'Varies' : v.word + ' ' + label.toLowerCase();
+  return h('span', { class: 'ci-val' }, chip(text, v.word === 'Varies' ? null : CHECK_TONE[v.top]), h('span', { class: 'ci-n' }, v.word === 'Varies' ? 'mixed' : v.n + ' of ' + v.of));
+}
+// On the surgeon page: what their check-ins add up to.
+function checkinSection(id, s) {
+  const pat = casePattern(s);
+  const list = checkinsOf(s);
+  const last = list[list.length - 1];
+  const ready = pat.mood || pat.patience || pat.delays || pat.talk;
+  const kids = [];
+  if (!list.length) {
+    kids.push(h('p', { class: 'muted' }, 'After a case, log how they were in a few taps: mood, patience, how they handle delays and how much they talk. Their pattern shows after ' + PATTERN_AFTER + ' cases.'));
+  } else if (!ready) {
+    kids.push(h('p', null, plural(list.length, 'case') + ' logged. Their pattern shows after ' + PATTERN_AFTER + ', so one good or bad day doesn’t decide it.'));
+  } else {
+    const m = pat.mood;
+    if (m) {
+      const top = temperOf(m.top);
+      kids.push(h('div', { class: 'ci-mood' },
+        m.word !== 'Varies' ? h('span', { class: 'ci-face', 'aria-hidden': 'true' }, top.e) : null,
+        h('div', { class: 'ci-mood-txt' },
+          h('b', { class: 'ci-mood-t' }, m.word === 'Varies' ? 'Mood varies' : m.word + ' ' + top.l.toLowerCase()),
+          h('span', { class: 'ci-mood-s' }, m.word === 'Varies' ? 'No clear pattern yet' : m.n + ' of ' + m.of + ' cases'))),
+        h('div', { class: 'ci-dist' }, m.counts.map(([v, n]) => { const t = temperOf(v); return h('span', { class: 'ci-pill' }, t.e + ' ' + t.l + ' · ' + n); })));
+    }
+    const rows = ['patience', 'delays', 'talk'].filter(k => pat[k]);
+    if (rows.length) kids.push(h('ul', { class: 'kv' }, rows.map(k => h('li', null, h('span', { class: 'kv-k' }, CHECK_LABELS[k]), patternValue(k, pat[k])))));
+    kids.push(h('p', { class: 'hint' }, 'From your last ' + plural(pat.recent, 'case') + '.'));
+    // The face you picked doesn't match what the cases say.
+    const manual = temperOf(s.temper);
+    if (manual && m && m.word !== 'Varies' && m.top !== manual.v && canEdit()) {
+      const t = temperOf(m.top);
+      kids.push(h('div', { class: 'callout callout-info' }, icon('info'), h('div', { class: 'check-txt' },
+        h('p', null, 'Their face is ' + manual.e + ' ' + manual.l + ', but your recent cases say ' + t.e + ' ' + t.l + '.'),
+        h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: async () => {
+          const cur = state.surgeons.get(id);
+          if (!cur) return;
+          try { await saveDoc('surgeons', id, Object.assign({}, cur, { temper: t.v })); toast('Face updated'); }
+          catch (e) { toast(saveError(), true); }
+        } }, 'Use ' + t.e + ' ' + t.l))));
+    }
+  }
+  if (last) {
+    kids.push(h('p', { class: 'ci-last' }, 'Last case: ', h('b', null, fmtWhen(last.at)),
+      caseProcName(last) ? ' · ' + caseProcName(last) : '', last.mood ? ' · ' + checkLabel('mood', last.mood) : ''));
+  }
+  kids.push(h('div', { class: 'ci-actions' },
+    canEdit() ? h('button', { class: 'btn btn-pink', type: 'button', onclick: () => openCheckinSheet(id, null) }, icon('plus'), 'Log a case') : null,
+    list.length ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openCheckinList(id) }, 'See all · ' + list.length) : null));
+  return h('section', { class: 'paper checkins' }, part(h('span', { class: 'lab' }, icon('lock'), 'How they are in cases'), ...kids));
+}
+// A few taps after a case. Private: never printed, shared or listed in changes.
+function openCheckinSheet(sid, pid) {
+  const s = state.surgeons.get(sid);
+  if (!s) return;
+  const procs = procsFor(sid);
+  const form = h('form', { class: 'form', id: 'checkin-form', novalidate: true, onsubmit: e => e.preventDefault() },
+    h('p', { class: 'form-for' }, 'How was ', h('strong', null, s.name || 'this surgeon'), ' in today’s case?'),
+    h('p', { class: 'print-private' }, icon('lock'), 'Private. Saved on this phone only, never printed or shared. Their pattern shows after ' + PATTERN_AFTER + ' cases.'),
+    procs.length ? group('grp-ci-case', 'Which case', seg('ciProc', 'Procedure (optional)', procs.map(([pid2, p]) => [pid2, p.name || 'Untitled procedure']), pid || '')) : null,
+    group('grp-ci-mood', 'Mood', moodPicker('', { name: 'mood', label: 'Today they were…' })),
+    group('grp-ci-more', 'A few more taps',
+      seg('patience', CHECK_LABELS.patience, CHECK.patience, ''),
+      seg('delays', CHECK_LABELS.delays, CHECK.delays, ''),
+      seg('talk', CHECK_LABELS.talk, CHECK.talk, '')),
+    h('p', { class: 'hint' }, 'Skip anything you’re not sure about. Tap an answer again to clear it.'));
+  radioToggle(form);
+  const ctl = openSheet({ title: 'Log a case', body: form, onSave: save });
+  async function save() {
+    const g = formValues(form);
+    const c = { id: newId(), at: nowIso() };
+    for (const [k, field] of [['mood', 'mood'], ['patience', 'patience'], ['delays', 'delays'], ['talk', 'talk'], ['procId', 'ciProc']]) { const v = g(field); if (v) c[k] = v; }
+    if (!c.mood && !c.patience && !c.delays && !c.talk) { toast('Tap at least one answer.'); return; }
+    const cur = state.surgeons.get(sid);
+    if (!cur) { ctl.close(false); return; }
+    const was = casePattern(cur);
+    const next = Object.assign({}, cur, { checkins: checkinsOf(cur).concat([c]).slice(-200) });
+    ctl.setBusy(true);
+    try { await saveDoc('surgeons', sid, next); }
+    catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    const now = casePattern(next);
+    const fresh = !(was.mood || was.patience || was.delays || was.talk) && (now.mood || now.patience || now.delays || now.talk);
+    toast(fresh ? 'Logged. Their pattern is ready on their page.' : 'Case logged');
+  }
+}
+function openCheckinList(sid) {
+  const body = h('div', { class: 'form' });
+  async function remove(cid) {
+    const s = state.surgeons.get(sid);
+    if (!s) return;
+    try { await saveDoc('surgeons', sid, Object.assign({}, s, { checkins: checkinsOf(s).filter(c => c.id !== cid) })); toast('Check-in deleted'); paint(); }
+    catch (e) { toast(saveError(), true); }
+  }
+  function paint() {
+    const list = checkinsOf(state.surgeons.get(sid)).slice().reverse();
+    put(body,
+      h('p', { class: 'print-private' }, icon('lock'), 'Private to this phone. Delete any you logged by mistake.'),
+      list.length ? h('div', { class: 'list' }, list.map(c => {
+        const bits = ['mood', 'patience', 'delays', 'talk'].map(k => (c[k] ? checkLabel(k, c[k]) : '')).filter(Boolean);
+        const confirm = h('div', { class: 'ci-confirm', hidden: true },
+          h('span', null, 'Delete this check-in?'),
+          h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { confirm.hidden = true; del.hidden = false; } }, 'Keep'),
+          h('button', { class: 'btn btn-sm btn-danger', type: 'button', onclick: () => remove(c.id) }, 'Delete'));
+        const del = h('button', { class: 'icon-btn icon-btn-sm', type: 'button', 'aria-label': 'Delete the check-in from ' + fmtWhen(c.at), onclick: () => { del.hidden = true; confirm.hidden = false; } }, icon('trash'));
+        return h('div', { class: 'hist-row ci-row' },
+          h('div', { class: 'ci-row-top' },
+            h('span', { class: 'hist-what' }, cap(fmtWhen(c.at)), caseProcName(c) ? h('span', { class: 'hist-sub' }, ' · ' + caseProcName(c)) : null),
+            canEdit() ? del : null),
+          h('p', null, bits.join(' · ')),
+          confirm);
+      })) : h('p', { class: 'muted' }, 'No cases logged.'));
+  }
+  paint();
+  openSheet({ title: 'Cases · ' + shortName((state.surgeons.get(sid) || {}).name), body, viewOnly: true });
 }
 
 /* ---------- Photo viewer ---------- */
@@ -1335,13 +1510,17 @@ function multi(name, label, opts, values) {
       return h('label', { class: 'opt opt-check', for: id }, h('input', { type: 'checkbox', name, value: v, id, checked: set.has(v) }), h('span', null, icon('check'), l));
     })));
 }
-function moodPicker(value) {
-  return h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'lbl-temper' },
-    h('span', { class: 'field-l', id: 'lbl-temper' }, 'Most days, this surgeon is…', h('span', { class: 'private' }, icon('lock'), 'Private')),
+// The five faces. o = { name, label } when used for something other than the surgeon's usual mood.
+function moodPicker(value, o) {
+  o = o || {};
+  const name = o.name || 'temper';
+  const lid = 'lbl-' + name;
+  return h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': lid },
+    h('span', { class: 'field-l', id: lid }, o.label || 'Most days, this surgeon is…', h('span', { class: 'private' }, icon('lock'), 'Private')),
     h('div', { class: 'moods' }, TEMPERS.map(t => {
-      const id = 'opt-temper-' + t.v;
+      const id = 'opt-' + name + '-' + t.v;
       return h('label', { class: 'opt mood', for: id },
-        h('input', { type: 'radio', name: 'temper', value: t.v, id, checked: value === t.v }),
+        h('input', { type: 'radio', name, value: t.v, id, checked: value === t.v }),
         h('span', null, h('span', { class: 'e', 'aria-hidden': 'true' }, t.e), h('span', null, t.l)));
     })));
 }
@@ -1715,7 +1894,7 @@ function openSurgeonSheet(id, prefillName, scrollKey) {
       textField('sf-music', 'music', 'Music', s.music, { placeholder: 'e.g. Classic rock, low volume' })),
     group('grp-temper', 'Temper',
       moodPicker(s.temper),
-      h('p', { class: 'hint' }, 'Only you see this. It stays on your phone and is never shared.')),
+      h('p', { class: 'hint' }, 'Only you see this. It stays on your phone and is never shared. Not sure yet? Leave it blank and log a few cases: the face then comes from their pattern.')),
     group('grp-style', 'Work style',
       seg('quizzes', 'Asks the team questions', OPTS.quizzes, s.quizzes),
       seg('learners', 'PAs & residents', OPTS.learners, s.learners),
@@ -2073,6 +2252,12 @@ async function addSamples() {
       temper: 'calm', quizzes: 'sometimes', learners: 'likes', anticipate: 'yes', timeout: 'always',
       tips: 'Have the clip applier loaded before she asks.\nKeep the room quiet during the critical view of safety.',
       sample: true, createdAt: ago(30), updatedAt: ago(2),
+      checkins: [
+        { id: 'sample-c1', at: ago(20), mood: 'calm', patience: 'patient', delays: 'calm', talk: 'needed' },
+        { id: 'sample-c2', at: ago(13), mood: 'easygoing', patience: 'patient', delays: 'calm', talk: 'chatty' },
+        { id: 'sample-c3', at: ago(6), mood: 'calm', patience: 'okay', delays: 'frustrated', talk: 'needed' },
+        { id: 'sample-c4', at: ago(1), mood: 'calm', patience: 'patient', delays: 'calm', talk: 'needed' },
+      ],
       history: [
         { at: ago(30), by: 'Sample nurse', created: true },
         { at: ago(2), by: 'Sample nurse', changes: [{ f: 'gloveSize', from: '6.5', to: '7' }, { f: 'music', from: 'Classic rock', to: 'Soft jazz, low volume' }] },
@@ -2241,7 +2426,7 @@ function openPrintSheet(pid) {
       h('p', null, shareFirst
         ? 'Tap Print, then tap Print again in the menu that opens. You can also save the PDF to Files or send it by email.'
         : 'Prints on regular letter-size paper. Save as PDF makes a file you can email, text or print later.'),
-      h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips and time-out rating.'),
+      h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips, case check-ins and time-out rating.'),
       h('div', { class: 'print-actions' }, printBtn, pdfBtn),
       again, status),
     h('section', { class: 'group' },
@@ -2294,7 +2479,7 @@ function openSettings(focusKey) {
       restoreInput, restoreConfirm),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Privacy'),
-      h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces and private tips stay on this phone.')),
+      h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips and case check-ins stay on this phone.')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Works without signal'),
       h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so OR Ready works in the OR even with no signal. Changes you make offline are saved right away.')),

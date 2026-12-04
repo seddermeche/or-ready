@@ -168,6 +168,7 @@ h1, h2, h3, p { margin: 0; }
 .btn-quiet { background: var(--accent-soft); color: var(--accent); }
 .btn-ghost { background: transparent; color: var(--accent); padding: 0 10px; }
 .btn-danger { background: var(--stop-soft); color: var(--stop); }
+.btn-pink { background: var(--pink); color: var(--pink-ink); }
 .btn:disabled { opacity: .5; cursor: default; }
 
 /* Main column */
@@ -621,6 +622,28 @@ textarea.input { resize: vertical; min-height: 84px; }
 .name-form .input { flex: 1; min-height: 46px; padding: 9px 12px; }
 .name-form .btn { flex: none; min-height: 46px; }
 .banner-name > .ic { color: var(--pink-deep); }
+
+/* Case check-ins and the surgeon's pattern */
+.case-cta { display: flex; flex-direction: column; gap: 6px; }
+.case-cta .hint { display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.case-cta .hint .ic { flex: none; width: 14px; height: 14px; }
+.ci-mood { display: flex; align-items: center; gap: 12px; }
+.ci-face { flex: none; font-size: 40px; line-height: 1; }
+.ci-mood-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ci-mood-t { font-family: var(--font-display); font-size: 21px; font-weight: 800; font-stretch: 106%; line-height: 1.15; }
+.ci-mood-s { color: var(--ink-2); font-size: 14px; }
+.ci-dist { display: flex; flex-wrap: wrap; gap: 6px; }
+.ci-pill { padding: 3px 10px; border-radius: 999px; background: var(--tile); color: var(--ink-2); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ci-val { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.ci-n { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ci-last { color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; }
+.ci-last b { color: var(--ink); }
+.ci-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ci-actions .btn { flex: 1 1 140px; }
+.ci-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ci-row-top .icon-btn { margin: -6px -8px -6px 0; color: var(--ink-3); }
+.ci-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--stop-soft); font-weight: 700; }
+.ci-confirm span { flex: 1 1 140px; }
 
 @media (prefers-reduced-motion: reduce) {
   .enter, .sheet { animation: none; }
