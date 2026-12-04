@@ -579,7 +579,16 @@ textarea.input { resize: vertical; min-height: 84px; }
 .menu-l { font-family: var(--font-display); font-weight: 700; font-stretch: 104%; font-size: 16.5px; line-height: 1.2; overflow-wrap: anywhere; }
 .menu-s { color: var(--ink-2); font-size: 14px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-badge { flex: none; display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 999px; background: var(--pink); color: var(--pink-ink); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.menu-foot { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 2px 8px; color: var(--ink-3); font-size: 13px; text-align: center; }
+.menu-foot { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 8px; color: var(--ink-3); font-size: 13px; text-align: center; }
+.menu-foot-l { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+/* Swipes on the dimmed page or the menu's title bar never scroll the page behind. */
+.menu-scrim, .menu-head { touch-action: none; }
+html.locked { overscroll-behavior: none; }
+/* When a browser toolbar sits over the bottom of the screen, leave room to scroll the last item above it. */
+@supports (height: 100svh) {
+  .menu-body { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px) + (100lvh - 100svh)); }
+  .sheet-body-in { padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px) + (100lvh - 100svh)); }
+}
 .menu-foot .ic { width: 15px; height: 15px; flex: none; }
 
 /* Change history */

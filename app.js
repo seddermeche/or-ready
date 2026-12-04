@@ -12,7 +12,7 @@ import * as V from './voice.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.15.1';
+const APP_VERSION = '1.15.2';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -396,7 +396,15 @@ function goHome() {
   show({ name: 'home' }, 0);
 }
 let lastURL = location.href;
+let lastState = null;
 window.addEventListener('popstate', () => {
+  const menu = $('#menu-root');
+  if (menu && menu.classList.contains('open')) {
+    // A back swipe while the menu is open closes the menu and stays on this page.
+    history.pushState(lastState, '', lastURL);
+    closeMenu(true);
+    return;
+  }
   closeMenu(true);
   if (sheetCtl) {
     if (sheetCtl.isDirty()) { history.pushState(history.state, '', lastURL); sheetCtl.tryClose(); return; }
@@ -412,6 +420,7 @@ function show(view, scroll) {
   }
   state.view = view;
   lastURL = location.href;
+  lastState = history.state;
   mount();
   requestAnimationFrame(() => window.scrollTo(0, scroll || 0));
 }
@@ -3513,7 +3522,8 @@ function openSettings(focusKey) {
     h('section', { class: 'group', id: 'set-me' },
       h('h3', { class: 'group-h' }, 'Your name on changes'),
       h('p', null, 'Saved with every change you make to a card, so everyone who uses these cards can see who changed what. Initials are fine.'),
-      nameForm(null, 'set-me-input')),
+      nameForm(null, 'set-me-input'),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => { if (sheetCtl) sheetCtl.close(true); if (state.view.name !== 'changes') go({ name: 'changes' }); } }, icon('clock'), 'See all recent changes')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Backup'),
       h('p', null, 'Your cards are saved only on this phone. Back up now and then, and keep the file somewhere safe like iCloud Drive, Google Drive or email, so a new phone can get everything back.'),
@@ -3528,7 +3538,8 @@ function openSettings(focusKey) {
       h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so OR Ready works in the OR even with no signal. Changes you make offline are saved right away.')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'About'),
-      h('p', null, 'OR Ready ' + APP_VERSION + '. Preference cards for OR nurses and surgical techs. Standard cards are starting points; always check them against your hospital’s own cards.')));
+      h('p', null, 'OR Ready ' + APP_VERSION + '. Preference cards for OR nurses and surgical techs. Standard cards are starting points; always check them against your hospital’s own cards.'),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => checkForUpdate() }, icon('refresh'), state.updateReady ? 'Update to the new version' : 'Check for a new version')));
   openSheet({ title: 'Settings', body, viewOnly: true, scrollTo: focusKey === 'me' ? 'set-me' : null });
   if (focusKey === 'me') requestAnimationFrame(() => { const el = $('#set-me-input'); if (el) el.focus({ preventScroll: true }); });
 }
@@ -3608,6 +3619,21 @@ async function runRestore(parsed, box) {
 // Slides in from the left: every place in the app, one tap each.
 let menuKeys = null;
 let menuTimer = null;
+// On iPhones a swipe that starts outside a list, or keeps going past its end, scrolls the page
+// behind instead. This stops those swipes; the list itself (scroller) still scrolls normally.
+function keepSwipes(el, scroller) {
+  let x0 = 0, y0 = 0;
+  el.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (Math.abs(dx) > Math.abs(dy)) return;   // sideways: not a scroll
+    if (!scroller || !scroller.contains(e.target)) { e.preventDefault(); return; }
+    const top = scroller.scrollTop <= 0;
+    const bottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+    if ((dy > 0 && top) || (dy < 0 && bottom)) e.preventDefault();
+  }, { passive: false });
+}
 function openMenu() {
   const root = $('#menu-root');
   if (!root) return;
@@ -3622,40 +3648,30 @@ function openMenu() {
     h('span', { class: 'menu-txt' }, h('span', { class: 'menu-l' }, label), sub ? h('span', { class: 'menu-s' }, sub) : null),
     extra || null,
     icon('chev'));
-  const ns = state.surgeons.size;
-  const np = [...state.procedures.values()].filter(p => state.surgeons.has(p.surgeonId)).length;
-  const all = state.ready ? HX.timeline(allSources()) : [];
-  const last = all[0];
-  const week = all.filter(x => !x.entry.created && Date.now() - Date.parse(x.entry.at) < 7 * 86400000).length;
-  const hosp = hospitals();
-  const atHospital = x => [...state.surgeons.values()].filter(s => norm(s.hospital) === norm(x)).length;
-  const goHomeWith = hospital => () => { state.hospital = hospital; state.q = ''; goHome(); };
+  const today = casesOn(dayIso(0)).length, tomorrow = casesOn(dayIso(1)).length;
   const panel = h('div', { class: 'menu', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
     h('div', { class: 'menu-head' },
       h('div', { class: 'brand' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Ready')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close menu', onclick: () => closeMenu() }, icon('x'))),
     h('nav', { class: 'menu-body', 'aria-label': 'OR Ready' },
       h('div', { class: 'menu-group' },
-        item('home', 'All cards', state.ready ? plural(ns, 'surgeon') + ' · ' + plural(np, 'card') : '', goHomeWith('')),
-        item('calendar', 'My cases', [casesOn(dayIso(0)).length ? 'Today ' + casesOn(dayIso(0)).length : '', casesOn(dayIso(1)).length ? 'Tomorrow ' + casesOn(dayIso(1)).length : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
-        item('clock', 'Recent changes', last ? 'Last change ' + fmtWhen(last.entry.at) : 'What changed, when, and who', () => { if (state.view.name !== 'changes') go({ name: 'changes' }); },
-          week ? h('span', { class: 'menu-badge', 'aria-label': plural(week, 'change') + ' this week' }, String(week)) : null),
+        item('calendar', 'My cases', [today ? 'Today ' + today : '', tomorrow ? 'Tomorrow ' + tomorrow : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
         item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList()),
-        item('qr', 'Add from a link', 'A card or cases another nurse sent you', () => openPasteSheet()),
+        item('qr', 'Add from a link', 'Cards or cases sent to you', () => openPasteSheet()),
         item('scissors', 'Instrument pictures', 'What each instrument looks like', () => openArtGuide())),
-      hosp.length ? h('div', { class: 'menu-group' },
-        h('h2', { class: 'menu-h' }, 'Your hospitals'),
-        hosp.map(x => item('hospital', x, plural(atHospital(x), 'surgeon'), goHomeWith(x)))) : null,
       h('div', { class: 'menu-group' },
-        h('h2', { class: 'menu-h' }, 'Settings'),
-        item('user', 'Your name on changes', state.me || 'Not set yet', () => openSettings('me')),
-        item('download', 'Back up & restore', state.lastBackup ? 'Last backup ' + shortDate(state.lastBackup) : 'No backup yet', () => openSettings()),
-        isStandalone() ? null : item('phone', 'Put it on your home screen', 'Opens full screen, works without signal', () => openSettings())),
-      h('p', { class: 'menu-foot' }, icon(state.online ? 'lock' : 'offline'),
-        state.online ? 'Saved on this phone. Works without signal.' : 'No signal right now. Your cards still work.')));
-  put(root, h('div', { class: 'menu-scrim', onclick: () => closeMenu() }), panel);
+        item('gear', 'Settings', 'Your name, backup' + (isStandalone() ? '' : ', home screen'), () => openSettings())),
+      h('div', { class: 'menu-foot' },
+        h('p', { class: 'menu-foot-l' }, icon(state.online ? 'lock' : 'offline'),
+          state.online ? 'Saved on this phone. Works without signal.' : 'No signal right now. Your cards still work.'),
+        h('p', { class: 'menu-foot-l' }, 'Version ' + APP_VERSION + ' · ',
+          h('button', { class: 'foot-link', type: 'button', onclick: () => { closeMenu(true); checkForUpdate(); } }, state.updateReady ? 'Update now' : 'Check for update')))));
+  const scrim = h('div', { class: 'menu-scrim', onclick: () => closeMenu() });
+  put(root, scrim, panel);
   document.documentElement.classList.add('locked');
+  keepSwipes(scrim, null);
+  keepSwipes(panel, panel.querySelector('.menu-body'));
   menuKeys = e => {
     if (e.key === 'Escape') { closeMenu(); return; }
     if (e.key !== 'Tab') return;
@@ -3706,21 +3722,55 @@ function applyUpdate() {
   wantReload = true;
   state.updateReady.postMessage({ type: 'SKIP_WAITING' });
 }
+let swReg = null;
+let shownAt = Date.now();   // when the app was last opened or came back to the screen
+// Nothing half-done on screen: no form, menu or photo open.
+function calmScreen() { return !sheetCtl && !$('#menu-root').firstChild && !$('#lb-root').firstChild; }
+// A new version that arrives right after the app opens is put in straight away: the page reloads
+// on the same screen. Later, it waits for the Update button, so nobody loses what they're doing.
+function updateArrived(w) {
+  state.updateReady = w;
+  if (Date.now() - shownAt < 20000 && calmScreen()) { applyUpdate(); return; }
+  refresh();
+}
+async function checkForUpdate() {
+  if (state.updateReady) { applyUpdate(); return; }
+  if (!swReg) { toast('You have version ' + APP_VERSION + '.'); return; }
+  toast('Checking for a new version…');
+  try { await swReg.update(); }
+  catch (e) { toast('Couldn’t check right now. Try again when you have signal.', true); return; }
+  const w = swReg.installing || swReg.waiting;
+  if (!w) { toast('You have the newest version (' + APP_VERSION + ').'); return; }
+  const take = () => { state.updateReady = w; applyUpdate(); };
+  if (w.state === 'installed') { take(); return; }
+  toast('Getting the new version…');
+  w.addEventListener('statechange', () => {
+    if (w.state === 'installed') take();
+    else if (w.state === 'redundant') toast('The update didn’t finish. Try again when you have signal.', true);
+  });
+}
 function setupServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (location.protocol !== 'https:' && !local) return;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (wantReload) location.reload(); });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    swReg = reg;
     const watch = w => {
       if (!w) return;
       w.addEventListener('statechange', () => {
-        if (w.state === 'installed' && navigator.serviceWorker.controller) { state.updateReady = w; refresh(); }
+        if (w.state === 'installed' && navigator.serviceWorker.controller) updateArrived(w);
       });
     };
-    if (reg.waiting && navigator.serviceWorker.controller) { state.updateReady = reg.waiting; refresh(); }
+    if (reg.waiting && navigator.serviceWorker.controller) updateArrived(reg.waiting);
     reg.addEventListener('updatefound', () => watch(reg.installing));
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    // Coming back to the app (from another app, or reopened from the app switcher) looks for a new version.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      shownAt = Date.now();
+      if (state.updateReady && calmScreen()) { applyUpdate(); return; }
+      reg.update().catch(() => {});
+    });
   }).catch(() => { /* works without offline support */ });
 }
 
@@ -3749,6 +3799,8 @@ function start() {
   const shared = SH.codeFrom(location.hash);
   if (shared) pendingShare = shared;
   history.replaceState({ depth: 0 }, '', shared ? location.pathname + location.search : location.href);
+  lastURL = location.href;
+  lastState = history.state;
   window.addEventListener('hashchange', () => {
     const code = SH.codeFrom(location.hash);
     if (!code) return;
