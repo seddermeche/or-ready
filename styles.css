@@ -772,6 +772,18 @@ html.locked { overscroll-behavior: none; }
 .waste-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .waste-pick-t { overflow-wrap: anywhere; padding-top: 1px; }
 
+/* Hospital notes */
+.hn-box:empty { display: none; }
+.hn-card { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: var(--r); background: var(--accent-soft); color: var(--ink); text-align: left; cursor: pointer; }
+.hn-card > .ic { flex: none; color: var(--accent); }
+.hn-ic { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: var(--surface); color: var(--accent); }
+.hn-t { font-family: var(--font-display); font-size: 16px; font-weight: 750; font-stretch: 104%; }
+.hn-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
+.hn-list li { padding: 10px 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.hn-list li:first-child { border-top: 0; }
+.hn-list b { font-weight: 750; }
+.hn-tel { font-weight: 700; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
 @media (prefers-reduced-motion: reduce) {
   .enter, .sheet { animation: none; }
   .bar, .bar-title, .fold-h .ic, .menu, .menu-scrim { transition: none; }

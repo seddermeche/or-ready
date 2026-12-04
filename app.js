@@ -12,7 +12,7 @@ import * as V from './voice.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.15.2';
+const APP_VERSION = '1.16.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -77,6 +77,7 @@ const state = {
   hospital: '',
   pulled: {},           // procedure id -> Set of checked pull-list items (this visit only)
   dayPulls: {},         // 'YYYY-MM-DD' -> ticked items on that day's pull list
+  hospitalNotes: {},    // hospital id -> notes for a nurse's first shift there (phone numbers, places, good to know)
   pullRoom: '',         // the room the day's pull list shows ('' = all rooms)
   view: { name: 'home' },
 };
@@ -264,10 +265,11 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
       store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}), store.getMeta('dayPulls', {}),
+      store.getMeta('hospitalNotes', {}),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
@@ -278,6 +280,7 @@ async function boot() {
     state.role = ['all', 'scrub', 'circ'].includes(role) ? role : 'all';
     state.cases = cases && typeof cases === 'object' && !Array.isArray(cases) ? cases : {};
     state.dayPulls = dayPulls && typeof dayPulls === 'object' && !Array.isArray(dayPulls) ? dayPulls : {};
+    state.hospitalNotes = hospitalNotes && typeof hospitalNotes === 'object' && !Array.isArray(hospitalNotes) ? hospitalNotes : {};
     state.storage = 'device';
   } catch (e) {
     state.storage = 'memory';
@@ -1550,6 +1553,7 @@ async function openShared(code) {
     return;
   }
   if (got.kind === 'lineup') openLineupSheet(got.lineup, code);
+  else if (got.kind === 'notes') openNotesImport(got, code);
   else openImportSheet(got.card, code);
 }
 // On an iPhone, a link opens in Safari, which keeps its own cards apart from the home-screen app.
@@ -1601,7 +1605,7 @@ function openPasteSheet() {
     : null;
   const body = h('div', { class: 'form' },
     h('section', { class: 'group' },
-      h('p', null, 'Got a card or your cases from another nurse? Copy her link (press and hold it, then Copy), then paste it here.'),
+      h('p', null, 'Got a card, your cases or hospital notes from another nurse? Copy her link (press and hold it, then Copy), then paste it here.'),
       pasteBtn, area,
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => use(area.value) }, 'Open this link')));
   ctl = openSheet({ title: 'Add from a link', body, viewOnly: true });
@@ -2797,19 +2801,32 @@ async function openSurgeonList(startHospitalId) {
   const index = await loadDirIndex();
   if (!index) { toast('The surgeon list didn’t load. Connect to the internet once and try again.', true); return; }
   const listed = Object.keys(index).filter(id => HL.hospitalById(id));
-  const mine = [...myHospitalIds()].filter(hasList);
-  let current = hasList(startHospitalId) ? startHospitalId : (mine[0] || '');
+  const mine = [...myHospitalIds()].filter(id => HL.hospitalById(id));
+  let current = HL.hospitalById(startHospitalId) ? startHospitalId : (mine.find(hasList) || mine[0] || '');
   let q = '';
   const find = h('input', { class: 'input', type: 'search', placeholder: 'Find a hospital, e.g. Hackensack', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find a hospital' });
   const findBox = suggestBox(find,
-    text => HL.searchHospitals(text, 8, myHospitalIds()).filter(x => hasList(x.id)),
-    x => [h('span', { class: 'sg-t' }, x.name), h('span', { class: 'sg-s' }, [x.area, plural(index[x.id], 'surgeon')].join(' · '))],
+    text => HL.searchHospitals(text, 8, myHospitalIds()),
+    x => [h('span', { class: 'sg-t' }, x.name), h('span', { class: 'sg-s' }, [x.area, hasList(x.id) ? plural(index[x.id], 'surgeon') : 'no surgeon list yet'].filter(Boolean).join(' · '))],
     x => { current = x.id; find.value = ''; find.blur(); showHospital(); });
   const chips = h('div', { class: 'filters', role: 'group', 'aria-label': 'Hospital' });
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Search a name or specialty', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Search the surgeon list' });
   const info = h('p', { class: 'hint' });
   const list = h('div', { class: 'dir' });
+  const notesBox = h('div', { class: 'hn-box' });
   search.addEventListener('input', () => { q = search.value; paintList(); });
+  function paintNotesBox() {
+    if (!current) { put(notesBox); return; }
+    const n = hospitalNotes(current);
+    if (!n && !canEdit()) { put(notesBox); return; }
+    const hid = current;
+    put(notesBox, h('button', { class: 'hn-card', type: 'button', onclick: () => { ctl.close(false); openHospitalNotes(hid, () => openSurgeonList(hid)); } },
+      h('span', { class: 'hn-ic', 'aria-hidden': 'true' }, icon('info')),
+      h('span', { class: 'row-main' },
+        h('span', { class: 'hn-t' }, n ? 'Hospital notes' : 'Add hospital notes'),
+        h('span', { class: 'row-sub' }, n ? notesSummary(n) : 'Phone numbers, where things are, what’s good to know')),
+      icon('chev')));
+  }
   function row(x) {
     const sid = surgeonFromDirectory(x);
     const btn = sid
@@ -2836,11 +2853,18 @@ async function openSurgeonList(startHospitalId) {
   }
   function showHospital() {
     paintChips();
+    paintNotesBox();
     q = '';
     search.value = '';
     if (!current) {
       search.hidden = true;
       info.textContent = 'Type a hospital above to see its surgeons. ' + listed.length + ' hospitals have a list so far.';
+      put(list);
+      return;
+    }
+    if (!hasList(current)) {
+      search.hidden = true;
+      info.textContent = 'There’s no surgeon list for ' + HL.hospitalById(current).name + ' yet. Add the surgeons you work with there using Add surgeon.';
       put(list);
       return;
     }
@@ -2879,11 +2903,11 @@ async function openSurgeonList(startHospitalId) {
     put(list, kids.length ? h('div', { class: 'list' }, kids) : h('p', { class: 'empty-s' }, 'No one matches “' + q.trim() + '”.'));
   }
   const body = h('div', { class: 'form' },
-    h('section', { class: 'group' }, find, findBox, chips, search, info),
+    h('section', { class: 'group' }, find, findBox, chips, notesBox, search, info),
     list,
     h('p', { class: 'hint dir-source' }, icon('info'), 'Names come from Medicare’s public list of doctors and the hospitals they work at' + (dirBuilt ? ' (updated ' + shortDate(dirBuilt + 'T12:00:00') + ')' : '') + '. Someone missing? Add them with Add surgeon.'));
-  showHospital();
   const ctl = openSheet({ title: 'Surgeon list', body, viewOnly: true });
+  showHospital();
 }
 // What home needs: whether there's a list, and the names at your hospitals for search.
 // Loads them in the background and repaints home when they arrive.
@@ -2895,6 +2919,174 @@ function homeDirectory() {
   const hids = dirHospitalsFor('');
   ensureDirLists(hids, () => { if (state.view.name === 'home') paintHome(); });
   return { count: Object.keys(dirIndex).length, pool: dirPool(hids) };
+}
+
+/* ---------- Hospital notes ---------- */
+// What a per diem nurse needs on her first shift at a hospital: phone numbers, where things are,
+// and what's good to know. A nurse who works there writes them once and sends them with one link.
+// Never patient information, door codes or passwords.
+const NOTE_PARTS = [
+  { key: 'phones', title: 'Phone numbers', ph: 'Charge desk: 4500\nCore: 4512',
+    labels: ['Charge desk', 'Core / sterile supply', 'Pathology', 'Blood bank', 'Radiology / C-arm', 'Anesthesia tech', 'Pharmacy', 'EVS / turnover', 'Biomed'] },
+  { key: 'places', title: 'Where things are', ph: 'Specimen drop-off: lab window, 1st floor',
+    labels: ['Core / sterile supply', 'Specimen drop-off', 'Med room / Pyxis', 'Warm blankets', 'Locker room', 'Break room', 'Assignment board'] },
+  { key: 'more', title: 'Good to know', ph: 'Parking: garage B, any level',
+    labels: ['Parking', 'Entrance', 'Report to', 'Scrubs', 'Charting system', 'Breaks'] },
+];
+// Door codes and passwords never belong in notes that get passed around.
+const SECRET_RE = /\b(code|password|passcode|pin|login)\b[^\n]*\d{3,}|\b(password|passcode|pin)\s*[:=]/i;
+function hospitalNotes(hid) {
+  const n = hid && state.hospitalNotes[hid];
+  return n && NOTE_PARTS.some(p => lines(n[p.key]).length) ? n : null;
+}
+function notesSummary(n) {
+  const c = k => lines(n[k]).length;
+  return [c('phones') ? plural(c('phones'), 'phone number') : '', c('places') ? plural(c('places'), 'place') : '', c('more') ? plural(c('more'), 'tip') : ''].filter(Boolean).join(' · ');
+}
+async function saveNotes(hid, n) {
+  const next = Object.assign({}, state.hospitalNotes);
+  if (n) next[hid] = n; else delete next[hid];
+  state.hospitalNotes = next;
+  if (state.storage === 'device') await store.setMeta('hospitalNotes', next);
+}
+// "Label: value", with the label in bold. A full phone number becomes a call link; an extension can't be dialed from a cell phone.
+function noteItem(text, phone) {
+  const i = text.indexOf(':');
+  if (i > 0 && i <= 40) {
+    const label = text.slice(0, i).trim(), value = text.slice(i + 1).trim();
+    const digits = value.replace(/\D/g, '');
+    const dial = phone && /^[+()\d][\d\s().+-]*$/.test(value) && digits.length >= 10 && digits.length <= 11;
+    return h('li', null, h('b', null, label), ' ', dial ? h('a', { class: 'hn-tel', href: 'tel:' + digits }, value) : value);
+  }
+  return h('li', null, text);
+}
+// Tap a label to start a line with it ("Pathology: "), then type the rest.
+function labelChips(ta, labels) {
+  const strip = h('div', { class: 'qa', role: 'group', 'aria-label': 'Start a line' });
+  const paint = () => put(strip, labels.map(l => {
+    const used = lines(ta.value).some(x => norm(x).startsWith(norm(l)));
+    return h('button', { type: 'button', class: 'qa-chip' + (used ? ' on' : ''), 'aria-pressed': used ? 'true' : 'false', onclick: () => {
+      if (used) return;
+      const v = ta.value.replace(/\s+$/, '');
+      ta.value = (v ? v + '\n' : '') + l + ': ';
+      ta.focus();
+      const end = ta.value.length;
+      try { ta.setSelectionRange(end, end); } catch (e) { /* fine */ }
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    } }, icon(used ? 'check' : 'plus'), l);
+  }));
+  ta.addEventListener('input', paint);
+  paint();
+  return strip;
+}
+// The notes, to read. toList: what to go back to when they're closed (the hospital's surgeon list).
+function openHospitalNotes(hid, toList) {
+  const n = hospitalNotes(hid);
+  if (!n) { if (canEdit()) openNotesEditor(hid, toList); return; }
+  const hosp = HL.hospitalById(hid);
+  let switching = false;
+  let ctl = null;
+  const body = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, h('strong', null, hosp ? hosp.name : (n.name || 'This hospital'))),
+    NOTE_PARTS.filter(p => lines(n[p.key]).length).map(p => h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, p.title),
+      h('ul', { class: 'hn-list' }, lines(n[p.key]).map(t => noteItem(t, p.key === 'phones'))))),
+    h('p', { class: 'hint' }, [n.updatedAt ? 'Updated ' + shortDate(n.updatedAt) : '', n.by ? 'by ' + n.by : '', n.from && n.from !== n.by ? 'first sent by ' + n.from : ''].filter(Boolean).join(' · ')),
+    h('div', { class: 'case-actions' },
+      h('button', { class: 'btn btn-pink', type: 'button', onclick: () => sendNotes(hid) }, icon('share'), 'Send to a nurse'),
+      canEdit() ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => { switching = true; ctl.close(false); openNotesEditor(hid, toList); } }, icon('edit'), 'Edit') : null),
+    h('p', { class: 'print-private' }, icon('lock'), 'Never patient information, door codes or passwords.'));
+  ctl = openSheet({ title: 'Hospital notes', body, viewOnly: true, onClose: () => { if (!switching && toList) toList(); } });
+}
+function openNotesEditor(hid, toList) {
+  const hosp = HL.hospitalById(hid);
+  const cur = state.hospitalNotes[hid] || {};
+  const areas = {};
+  const warn = h('div', { class: 'callout callout-warn', role: 'alert', hidden: true }, icon('alert'),
+    h('p', { class: 'check-txt' }, h('strong', null, 'That looks like a code or a password. '), 'Leave those out: notes get passed around.'));
+  const check = () => { warn.hidden = !NOTE_PARTS.some(p => SECRET_RE.test(areas[p.key].value)); };
+  const parts = NOTE_PARTS.map(p => {
+    const ta = h('textarea', { class: 'input', id: 'hn-' + p.key, rows: 4, maxlength: 2000, placeholder: p.ph, autocapitalize: 'sentences' });
+    ta.value = cur[p.key] || '';
+    ta.addEventListener('input', check);
+    areas[p.key] = ta;
+    return h('section', { class: 'group' }, h('label', { class: 'group-h', for: 'hn-' + p.key }, p.title), labelChips(ta, p.labels), ta);
+  });
+  const body = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, 'What a nurse needs on her first shift at ', h('strong', null, hosp ? hosp.name : (cur.name || 'this hospital')), '. One thing per line; tap a label to start one.'),
+    warn,
+    parts,
+    h('p', { class: 'print-private' }, icon('lock'), 'Never patient information, door codes or passwords.'));
+  let saved = false;
+  const ctl = openSheet({
+    title: 'Hospital notes', body, onSave: save,
+    onClose: () => { if (saved) return; if (hospitalNotes(hid)) openHospitalNotes(hid, toList); else if (toList) toList(); },
+  });
+  check();
+  async function save() {
+    const next = { hid, name: hosp ? hosp.name : (cur.name || ''), updatedAt: nowIso(), by: state.me || '', from: cur.from || '' };
+    for (const p of NOTE_PARTS) next[p.key] = lines(areas[p.key].value).filter(l => !/^[^:]{1,40}:\s*$/.test(l)).join('\n').slice(0, 2000);
+    const empty = NOTE_PARTS.every(p => !next[p.key]);
+    ctl.setBusy(true);
+    await saveNotes(hid, empty ? null : next);
+    saved = true;
+    ctl.close(false);
+    if (empty) { toast('Notes removed'); if (toList) toList(); return; }
+    openHospitalNotes(hid, toList);
+    toast('Notes saved');
+  }
+}
+async function sendNotes(hid) {
+  const n = hospitalNotes(hid);
+  if (!n) return;
+  let code;
+  try { code = await SH.encodeNotes(n, state.me); }
+  catch (e) { toast('Couldn’t make a link on this phone.', true); return; }
+  const link = shareBase() + '#n/' + code;
+  const text = 'Notes for ' + (n.name || 'the hospital') + ': phone numbers, where things are and what’s good to know. Tap to add them to OR Ready:';
+  if (navigator.share) {
+    try { await navigator.share({ title: 'OR Ready · ' + (n.name || 'Hospital notes'), text, url: link }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  copyText(text + '\n' + link, 'Copied. Paste it in a text or email.');
+}
+// Notes someone sent: they join yours, line by line. Nothing you wrote is changed.
+function openNotesImport(got, code) {
+  const n = got.notes;
+  const hosp = HL.hospitalById(n.hid);
+  const name = hosp ? hosp.name : (n.name || 'a hospital');
+  const mine = hospitalNotes(n.hid);
+  const merged = {};
+  let added = 0;
+  for (const p of NOTE_PARTS) {
+    const have = lines(mine ? mine[p.key] : '');
+    const seen = new Set(have.map(norm));
+    const extra = lines(n[p.key]).filter(l => !seen.has(norm(l)));
+    added += extra.length;
+    merged[p.key] = have.concat(extra).join('\n').slice(0, 4000);
+  }
+  let ctl = null;
+  const go2 = h('button', { class: 'btn btn-pink btn-block', type: 'button' }, icon('plus'), mine ? (added ? 'Add ' + plural(added, 'new line') + ' to my notes' : 'Open my notes') : 'Add these notes');
+  const body = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, got.from ? h('strong', null, got.from) : 'A nurse', ' sent you notes for ', h('strong', null, name), '.'),
+    NOTE_PARTS.filter(p => lines(n[p.key]).length).map(p => h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, p.title),
+      h('ul', { class: 'hn-list' }, lines(n[p.key]).map(t => noteItem(t, p.key === 'phones'))))),
+    mine ? h('p', { class: 'hint' }, added ? 'You already have notes for this hospital. Only the new lines are added; yours stay as they are.' : 'You already have all of these.') : null,
+    homeScreenCallout(shareBase() + '#n/' + code),
+    go2,
+    h('p', { class: 'print-private' }, icon('lock'), 'Never patient information, door codes or passwords.'));
+  ctl = openSheet({ title: 'Hospital notes', body, viewOnly: true, leftLabel: 'Not now' });
+  go2.addEventListener('click', async () => {
+    if (mine && !added) { ctl.close(false); openHospitalNotes(n.hid, null); return; }
+    go2.disabled = true;
+    const next = Object.assign({ hid: n.hid, name, updatedAt: nowIso(), by: mine ? mine.by || '' : '', from: got.from || (mine && mine.from) || '' }, merged);
+    try { await saveNotes(n.hid, next); }
+    catch (e) { go2.disabled = false; toast(saveError(), true); return; }
+    ctl.close(false);
+    openHospitalNotes(n.hid, null);
+    toast(mine ? plural(added, 'line') + ' added' : 'Notes added');
+  });
 }
 
 /* ---------- Surgeon form ---------- */
@@ -3602,12 +3794,14 @@ async function runRestore(parsed, box) {
   try {
     if (state.storage === 'device') {
       await store.importBackup(parsed);
-      const [surgeons, procedures] = await Promise.all([store.getAll('surgeons'), store.getAll('procedures')]);
+      const [surgeons, procedures, notes] = await Promise.all([store.getAll('surgeons'), store.getAll('procedures'), store.getMeta('hospitalNotes', {})]);
       state.surgeons = new Map(surgeons.map(s => [s.id, s]));
       state.procedures = new Map(procedures.map(p => [p.id, p]));
+      if (notes && typeof notes === 'object' && !Array.isArray(notes)) state.hospitalNotes = notes;
     } else {
       parsed.surgeons.forEach(s => state.surgeons.set(s.id, s));
       parsed.procedures.forEach(p => state.procedures.set(p.id, p));
+      state.hospitalNotes = Object.assign({}, parsed.hospitalNotes || {}, state.hospitalNotes);
     }
     box.hidden = true;
     refresh();
@@ -3657,8 +3851,8 @@ function openMenu() {
       h('div', { class: 'menu-group' },
         item('calendar', 'My cases', [today ? 'Today ' + today : '', tomorrow ? 'Tomorrow ' + tomorrow : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
-        item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList()),
-        item('qr', 'Add from a link', 'Cards or cases sent to you', () => openPasteSheet()),
+        item('layers', 'Hospital surgeon lists', 'Surgeons and notes for each hospital', () => openSurgeonList()),
+        item('qr', 'Add from a link', 'Anything a nurse sent you', () => openPasteSheet()),
         item('scissors', 'Instrument pictures', 'What each instrument looks like', () => openArtGuide())),
       h('div', { class: 'menu-group' },
         item('gear', 'Settings', 'Your name, backup' + (isStandalone() ? '' : ', home screen'), () => openSettings())),

@@ -98,7 +98,7 @@ function fromBase64(text) {
 }
 
 export async function exportBackup() {
-  const [surgeons, procedures, photos] = await Promise.all([getAll('surgeons'), getAll('procedures'), getAll('photos')]);
+  const [surgeons, procedures, photos, hospitalNotes] = await Promise.all([getAll('surgeons'), getAll('procedures'), getAll('photos'), getMeta('hospitalNotes', {})]);
   return {
     app: 'OR Ready',
     format: 1,
@@ -106,6 +106,7 @@ export async function exportBackup() {
     surgeons,
     procedures,
     photos: photos.map(p => ({ id: p.id, type: p.type, createdAt: p.createdAt, data: toBase64(p.data) })),
+    hospitalNotes: hospitalNotes && typeof hospitalNotes === 'object' && !Array.isArray(hospitalNotes) ? hospitalNotes : {},
   };
 }
 
@@ -114,10 +115,18 @@ export function readBackup(json) {
     throw new Error('not-a-backup');
   }
   const okId = x => x && typeof x.id === 'string' && x.id.length > 0 && x.id.length < 200;
+  const notes = {};
+  const raw = json.hospitalNotes && typeof json.hospitalNotes === 'object' && !Array.isArray(json.hospitalNotes) ? json.hospitalNotes : {};
+  for (const [hid, n] of Object.entries(raw)) {
+    if (!/^[a-z0-9-]{2,90}$/.test(hid) || !n || typeof n !== 'object') continue;
+    const str = v => (typeof v === 'string' ? v.slice(0, 4000) : '');
+    notes[hid] = { hid, name: str(n.name), phones: str(n.phones), places: str(n.places), more: str(n.more), updatedAt: str(n.updatedAt), by: str(n.by), from: str(n.from) };
+  }
   return {
     surgeons: json.surgeons.filter(okId),
     procedures: json.procedures.filter(okId),
     photos: (Array.isArray(json.photos) ? json.photos : []).filter(p => okId(p) && typeof p.data === 'string'),
+    hospitalNotes: notes,
   };
 }
 
@@ -126,5 +135,22 @@ export async function importBackup(parsed) {
   await putMany('procedures', parsed.procedures);
   for (const p of parsed.photos) {
     await put('photos', { id: p.id, type: p.type || 'image/jpeg', createdAt: p.createdAt || new Date().toISOString(), data: fromBase64(p.data) });
+  }
+  // Hospital notes: lines from the backup join the ones already on this phone.
+  const incoming = parsed.hospitalNotes || {};
+  if (Object.keys(incoming).length) {
+    const have = await getMeta('hospitalNotes', {});
+    const next = Object.assign({}, have && typeof have === 'object' && !Array.isArray(have) ? have : {});
+    const join = (a, b) => {
+      const out = String(a || '').split('\n').map(x => x.trim()).filter(Boolean);
+      const seen = new Set(out.map(x => x.toLowerCase()));
+      for (const l of String(b || '').split('\n').map(x => x.trim()).filter(Boolean)) if (!seen.has(l.toLowerCase())) { out.push(l); seen.add(l.toLowerCase()); }
+      return out.join('\n');
+    };
+    for (const [hid, n] of Object.entries(incoming)) {
+      const cur = next[hid];
+      next[hid] = cur ? Object.assign({}, cur, { phones: join(cur.phones, n.phones), places: join(cur.places, n.places), more: join(cur.more, n.more) }) : n;
+    }
+    await setMeta('hospitalNotes', next);
   }
 }

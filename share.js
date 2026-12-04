@@ -1,6 +1,7 @@
 // OR Ready sharing: a procedure card and its surgeon's clinical preferences packed into a link,
 // shown as a QR code or sent as a text. A day's cases ("Send to my team") go the same way: each case's
-// time, room and card. There's no server: everything rides inside the link.
+// time, room and card. So do a hospital's notes for per diem nurses. There's no server: everything
+// rides inside the link.
 // Private things never go in: temper face, private tips, small talk, case check-ins, the time-out
 // rating, change history, what went unused, and photos. There is no place for a patient's name.
 
@@ -69,6 +70,19 @@ export function packLineup(day, items, from) {
     cases.push([/^\d{2}:\d{2}$/.test(it.time || '') ? it.time : '', String(it.room || '').slice(0, 20), cAt.get(ck)]);
   }
   return [3, String(from || '').slice(0, 60), day, surgeons, cards, cases];
+}
+/* ---------- A hospital's notes ---------- */
+// [4, from, hospital id, hospital name, phone numbers, where things are, good to know, updated]
+export function packNotes(n, from) {
+  return [4, String(from || '').slice(0, 60), n.hid, String(n.name || '').slice(0, 120), n.phones || '', n.places || '', n.more || '', n.updatedAt || ''];
+}
+function notesFromRow(row) {
+  const [, from, hid, name, phones, places, more, at] = row;
+  const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  if (typeof hid !== 'string' || !/^[a-z0-9-]{2,90}$/.test(hid)) throw new Error('bad-notes');
+  const notes = { hid, name: str(name, 120), phones: str(phones, 2000), places: str(places, 2000), more: str(more, 2000), updatedAt: typeof at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(at) ? at.slice(0, 30) : '' };
+  if (!notes.phones.trim() && !notes.places.trim() && !notes.more.trim()) throw new Error('bad-notes');
+  return { from: str(from, 60), notes };
 }
 function lineupFromRow(row) {
   const [, from, day, surgeons, cards, cases] = row;
@@ -161,6 +175,7 @@ async function encodeRow(row) {
 }
 export async function encode(card) { return encodeRow(toRow(card)); }
 export async function encodeLineup(day, items, from) { return encodeRow(packLineup(day, items, from)); }
+export async function encodeNotes(n, from) { return encodeRow(packNotes(n, from)); }
 
 async function unpack(code) {
   const c = String(code || '').trim();
@@ -181,6 +196,7 @@ function cardFrom(data) {
 export async function decodeAny(code) {
   const data = await unpack(code);
   if (Array.isArray(data) && data[0] === 3) return { kind: 'lineup', lineup: lineupFromRow(data) };
+  if (Array.isArray(data) && data[0] === 4) return Object.assign({ kind: 'notes' }, notesFromRow(data));
   return { kind: 'card', card: cardFrom(data) };
 }
 export async function decode(code) {
@@ -189,9 +205,10 @@ export async function decode(code) {
   return got.card;
 }
 
-// The code from a whole link (a card "#c/…" or a day's cases "#l/…"), a pasted message with a link in it, or the bare code.
+// The code from a whole link (a card "#c/…", a day's cases "#l/…" or hospital notes "#n/…"),
+// a pasted message with a link in it, or the bare code.
 export function codeFrom(text) {
   const t = String(text || '').trim();
-  const m = t.match(/#[cl]\/([ZJ][A-Z2-7]+|[zj][A-Za-z0-9_-]+)/) || t.match(/^([ZJ][A-Z2-7]{16,}|[zj][A-Za-z0-9_-]{16,})$/);
+  const m = t.match(/#[cln]\/([ZJ][A-Z2-7]+|[zj][A-Za-z0-9_-]+)/) || t.match(/^([ZJ][A-Z2-7]{16,}|[zj][A-Za-z0-9_-]{16,})$/);
   return m ? m[1] : null;
 }
