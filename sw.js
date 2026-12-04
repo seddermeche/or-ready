@@ -1,7 +1,10 @@
 // OR Ready service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v10';
+const VERSION = 'or-ready-v11';
+// Hospital surgeon lists live in their own cache, so an app update never deletes the ones
+// a nurse already opened (they keep working in the OR with no signal).
+const LISTS = 'or-ready-surgeon-lists';
 const FILES = [
   './',
   'index.html',
@@ -11,7 +14,9 @@ const FILES = [
   'catalog.js',
   'smart.js',
   'print.js',
+  'history.js',
   'hospitals.js',
+  'instruments.svg',
   'data/surgeons/index.json',
   'vendor/jspdf.umd.min.js',
   'manifest.webmanifest',
@@ -23,6 +28,7 @@ const FILES = [
   'icons/apple-touch-icon.png',
   'icons/favicon-32.png',
 ];
+const isList = url => url.pathname.includes('/data/surgeons/') && !url.pathname.endsWith('/index.json');
 
 self.addEventListener('install', event => {
   // 'reload' skips the browser's own cache, so a new version never saves old files.
@@ -30,7 +36,24 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))));
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    const lists = await caches.open(LISTS);
+    for (const k of keys) {
+      if (k === VERSION || k === LISTS) continue;
+      // Older versions kept opened surgeon lists in the version cache: move them over first.
+      try {
+        const old = await caches.open(k);
+        for (const req of await old.keys()) {
+          if (!isList(new URL(req.url))) continue;
+          if (await lists.match(req, { ignoreSearch: true })) continue;
+          const res = await old.match(req);
+          if (res) await lists.put(req, res);
+        }
+      } catch (e) { /* nothing to keep */ }
+      await caches.delete(k);
+    }
+  })());
 });
 
 self.addEventListener('message', event => {
@@ -46,12 +69,15 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.match('index.html').then(hit => hit || fetch(req)).catch(() => caches.match('index.html')));
     return;
   }
-  // Each hospital's surgeon list is saved the first time it's opened, so it works offline after that.
-  if (url.pathname.includes('/data/surgeons/')) {
-    event.respondWith(caches.open(VERSION).then(cache => cache.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
-      if (res.ok) cache.put(req, res.clone());
-      return res;
-    }))));
+  // A hospital's surgeon list is saved the first time it's opened. After that it opens
+  // instantly from the phone, and refreshes in the background when there's signal.
+  if (isList(url)) {
+    event.respondWith(caches.open(LISTS).then(async cache => {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      const update = fetch(req).then(res => { if (res.ok) cache.put(req, res.clone()); return res; });
+      if (hit) { event.waitUntil(update.catch(() => {})); return hit; }
+      return update;
+    }));
     return;
   }
   event.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req)));

@@ -11,7 +11,7 @@ export function fmtDate(d) {
 }
 
 /* ---------- What goes on the page ---------- */
-// f = { lab, gloveText, approachText } from the app, so labels match the screen.
+// f = { lab, gloveText, approachText, photoLabel } from the app, so labels match the screen.
 export function printModel(p, s, f) {
   const rows = pairs => pairs.filter(([, v]) => v);
   const listsOf = groups => groups.map(([title, text]) => ({ title, items: lines(text) })).filter(l => l.items.length);
@@ -69,7 +69,7 @@ export function printModel(p, s, f) {
     sample: !!(p.sample || s.sample),
     printed: new Date(),
     sections,
-    photos: (p.photos || []).slice(),
+    photos: (p.photos || []).map(id => ({ id, label: f.photoLabel ? f.photoLabel(p, id) : '' })),
   };
 }
 
@@ -106,7 +106,9 @@ export function renderPrintDoc(m, h, photoImg) {
       sec.text ? h('p', { class: 'pd-text' }, sec.text) : null)),
     m.photos.length ? h('section', { class: 'pd-sec' },
       h('h2', { class: 'pd-h' }, 'Setup photos'),
-      h('div', { class: 'pd-ph-grid' }, m.photos.map((id, i) => h('div', { class: 'pd-ph' }, photoImg(id, 'Setup photo ' + (i + 1)))))) : null,
+      h('div', { class: 'pd-ph-grid' }, m.photos.map((ph, i) => h('div', { class: 'pd-ph' },
+        photoImg(ph.id, ph.label || 'Setup photo ' + (i + 1)),
+        ph.label ? h('p', { class: 'pd-ph-cap' }, ph.label) : null)))) : null,
     h('footer', { class: 'pd-foot' }, FOOT));
 }
 
@@ -138,7 +140,8 @@ export function safe(text) {
     .replace(/[^\u0009\u000A\u000D -~ -ÿ]/g, '');
 }
 
-const INK = [15, 31, 27], GRAY = [74, 95, 89], LIGHT = [99, 118, 109], ACCENT = [11, 107, 92], RULE = [212, 223, 218], WRAP = [40, 86, 138];
+// Navy ink with a pink accent, like the app.
+const INK = [14, 26, 51], GRAY = [72, 84, 111], LIGHT = [94, 106, 132], ACCENT = [28, 51, 102], RULE = [214, 220, 231], PINK = [216, 27, 96];
 
 // getPhoto(id) resolves to { data: 'data:image/jpeg;base64,…', w, h } or null.
 export async function buildPdf(m, getPhoto) {
@@ -171,7 +174,7 @@ export async function buildPdf(m, getPhoto) {
   y += meta.length * lh(10) + 2;
   if (m.glove) {
     const bx = W - M - 70;
-    doc.setFillColor(WRAP[0], WRAP[1], WRAP[2]);
+    doc.setFillColor(PINK[0], PINK[1], PINK[2]);
     doc.roundedRect(bx, M, 70, 62, 8, 8, 'F');
     font('bold', 30, [255, 255, 255]);
     put(safe(m.glove), bx + 35, M + 9, { align: 'center' });
@@ -180,7 +183,7 @@ export async function buildPdf(m, getPhoto) {
     y = Math.max(y, M + 66);
   }
   y += 8;
-  doc.setDrawColor(ACCENT[0], ACCENT[1], ACCENT[2]);
+  doc.setDrawColor(PINK[0], PINK[1], PINK[2]);
   doc.setLineWidth(1.6);
   doc.line(M, y, W - M, y);
   y += 16;
@@ -279,19 +282,28 @@ export async function buildPdf(m, getPhoto) {
 
   if (m.photos.length) {
     const photos = [];
-    for (const id of m.photos) { try { const ph = await getPhoto(id); if (ph) photos.push(ph); } catch (e) { /* skip that photo */ } }
+    for (const it of m.photos) {
+      try { const ph = await getPhoto(it.id); if (ph) photos.push(Object.assign({ label: it.label || '' }, ph)); }
+      catch (e) { /* skip that photo */ }
+    }
     if (photos.length) {
       const gap = 10, boxW = (CW - 2 * gap) / 3, boxH = boxW * 0.75;
-      sectionHead('Setup photos', boxH);
+      const capH = photos.some(ph => ph.label) ? 14 : 0;   // room for "Back table", "Mayo stand"… under each photo
+      const rowH = boxH + capH;
+      sectionHead('Setup photos', rowH);
       photos.forEach((ph, i) => {
         const col = i % 3;
-        if (col === 0) { if (i > 0) y += boxH + gap; ensure(boxH + gap); }
+        if (col === 0) { if (i > 0) y += rowH + gap; ensure(rowH + gap); }
         const k = Math.min(boxW / ph.w, boxH / ph.h);
         const w = ph.w * k, hgt = ph.h * k;
-        const x = M + col * (boxW + gap) + (boxW - w) / 2;
-        doc.addImage(ph.data, 'JPEG', x, y + (boxH - hgt) / 2, w, hgt);
+        const x0 = M + col * (boxW + gap);
+        doc.addImage(ph.data, 'JPEG', x0 + (boxW - w) / 2, y + (boxH - hgt) / 2, w, hgt);
+        if (ph.label) {
+          font('bold', 8.5, GRAY);
+          put(safe(ph.label), x0 + boxW / 2, y + boxH + 3, { align: 'center' });
+        }
       });
-      y += boxH + gap + 6;
+      y += rowH + gap + 6;
     }
   }
 

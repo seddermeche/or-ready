@@ -7,8 +7,9 @@ import * as C from './catalog.js';
 import * as S from './smart.js';
 import * as P from './print.js';
 import * as HL from './hospitals.js';
+import * as HX from './history.js';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -36,8 +37,11 @@ const OPTS = {
   handling: C.SPECIMEN_HANDLING,
 };
 const TIMEOUT_TONE = { always: 'ok', rushes: 'warn', skips: 'stop' };
-const HUES = [162, 204, 28, 338, 262, 92, 188, 12];
+const HUES = [214, 336, 262, 196, 24, 300, 232, 8];
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+// What a setup photo shows. The label prints under the photo.
+const PHOTO_LABELS = [['back-table', 'Back table'], ['mayo', 'Mayo stand'], ['room', 'Room setup'], ['position', 'Positioning'], ['equipment', 'Equipment'], ['other', 'Other']];
+function photoLabel(p, id) { const v = p && p.photoLabels && p.photoLabels[id]; const o = PHOTO_LABELS.find(x => x[0] === v); return o ? o[1] : ''; }
 const LINE_FIELDS = ['trays', 'instruments', 'hold', 'sutures', 'meds', 'machines', 'loaners'];
 
 /* ---------- State ---------- */
@@ -49,6 +53,8 @@ const state = {
   recents: [],          // procedure ids, newest first
   installDismissed: false,
   lastBackup: null,
+  me: '',               // your name or initials, saved with each change you make
+  online: navigator.onLine !== false,
   updateReady: null,    // a waiting service worker
   q: '',
   hospital: '',
@@ -105,6 +111,12 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
   layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/>',
   printer: '<path d="M7 9V3h10v6"/><path d="M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  home: '<path d="M4 11 12 4.5l8 6.5"/><path d="M6 9.5V20h4.5v-5.5h3V20H18V9.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  offline: '<path d="M3 3l18 18"/><path d="M8.6 15.6a5 5 0 0 1 6.8 0M5.2 12.2a10 10 0 0 1 4.3-2.4M14.6 9.9a10 10 0 0 1 4.2 2.3M2 8.8a15 15 0 0 1 4.6-2.9M10.2 5.1A15 15 0 0 1 22 8.8"/><path d="M12 19.5h.01"/>',
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -188,15 +200,17 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
+      store.getMeta('me', ''),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
     state.recents = Array.isArray(recents) ? recents : [];
     state.installDismissed = !!dismissed;
     state.lastBackup = lastBackup;
+    state.me = typeof me === 'string' ? me : '';
     state.storage = 'device';
   } catch (e) {
     state.storage = 'memory';
@@ -275,6 +289,7 @@ function saveError() { return 'Couldn’t save on this phone. Check that your ph
 function urlFor(v) {
   if (v.name === 'surgeon') return '#s/' + encodeURIComponent(v.id);
   if (v.name === 'procedure') return '#p/' + encodeURIComponent(v.id);
+  if (v.name === 'changes') return '#changes';
   return location.pathname + location.search;
 }
 function parseRoute() {
@@ -284,6 +299,7 @@ function parseRoute() {
   const id = i > 0 ? decodeURIComponent(raw.slice(i + 1)) : '';
   if (kind === 's' && id) return { name: 'surgeon', id };
   if (kind === 'p' && id) return { name: 'procedure', id };
+  if (kind === 'changes') return { name: 'changes' };
   return { name: 'home' };
 }
 const scrollMemo = new Map();
@@ -308,6 +324,7 @@ function goHome() {
 }
 let lastURL = location.href;
 window.addEventListener('popstate', () => {
+  closeMenu(true);
   if (sheetCtl) {
     if (sheetCtl.isDirty()) { history.pushState(history.state, '', lastURL); sheetCtl.tryClose(); return; }
     sheetCtl.close(true);
@@ -331,6 +348,7 @@ function mount() {
   const v = state.view;
   if (v.name === 'surgeon') { barSurgeon(); paintSurgeon(); }
   else if (v.name === 'procedure') { barProcedure(); paintProcedure(); }
+  else if (v.name === 'changes') { barNav('Recent changes'); paintChanges(); }
   else { barHome(); paintHome(); }
   updateFab();
 }
@@ -342,6 +360,8 @@ function refresh() {
   } else if (v.name === 'procedure') {
     if (state.ready && !state.procedures.has(v.id)) { leaveMissing(); return; }
     barProcedure(); paintProcedure();
+  } else if (v.name === 'changes') {
+    paintChanges();
   } else {
     paintHome();
   }
@@ -415,12 +435,14 @@ function approachText(p) {
 }
 
 function surgeonRow(id, s) {
-  const n = procsFor(id).length;
+  const procs = procsFor(id);
+  const n = procs.length;
+  const fresh = !!HX.recentChange(s) || procs.some(([, p]) => HX.recentChange(p));
   return h('button', { class: 'row', type: 'button', onclick: () => go({ name: 'surgeon', id }) },
     avatar(s, 'sm'),
     h('span', { class: 'row-main' },
       h('span', { class: 'row-title' }, h('span', { class: 't' }, s.name || 'Unnamed surgeon')),
-      h('span', { class: 'row-sub' }, s.sample ? h('span', { class: 'tag' }, 'Sample') : null, [s.specialty, s.hospital && !state.hospital ? s.hospital : null, n ? plural(n, 'card') : 'No cards yet'].filter(Boolean).join(' · '))),
+      h('span', { class: 'row-sub' }, s.sample ? h('span', { class: 'tag' }, 'Sample') : null, fresh ? h('span', { class: 'tag tag-new' }, 'Updated') : null, [s.specialty, s.hospital && !state.hospital ? s.hospital : null, n ? plural(n, 'card') : 'No cards yet'].filter(Boolean).join(' · '))),
     s.gloveSize ? h('span', { class: 'glove-mini', title: 'Glove size' }, h('b', null, gloveText(s.gloveSize)), h('small', null, 'Gloves')) : null,
     icon('chev'));
 }
@@ -431,11 +453,12 @@ function procRow(id, p, withSurgeon) {
   const sub = withSurgeon
     ? [s.name, approachText(p) || s.specialty].filter(Boolean).join(' · ')
     : [approachText(p), n ? plural(n, 'item') : null, photos ? plural(photos, 'photo') : null].filter(Boolean).join(' · ') || 'Tap to fill in';
+  const fresh = !!HX.recentChange(p);
   return h('button', { class: 'row', type: 'button', onclick: () => go({ name: 'procedure', id }) },
     h('span', { class: 'proc-ic', 'aria-hidden': 'true' }, icon('card')),
     h('span', { class: 'row-main' },
       h('span', { class: 'row-title' }, h('span', { class: 't' }, p.name || 'Untitled procedure')),
-      h('span', { class: 'row-sub' }, p.sample ? h('span', { class: 'tag' }, 'Sample') : null, sub)),
+      h('span', { class: 'row-sub' }, p.sample ? h('span', { class: 'tag' }, 'Sample') : null, fresh ? h('span', { class: 'tag tag-new' }, 'Updated') : null, sub)),
     icon('chev'));
 }
 function skeletonList() {
@@ -456,21 +479,31 @@ function barHome() {
   box.addEventListener('click', e => { if (e.target === box) input.focus(); });
   put(bar, h('div', { class: 'bar-in' },
     h('div', { class: 'brand-row' },
-      h('div', { class: 'brand', role: 'heading', 'aria-level': '1' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Ready')),
+      h('div', { class: 'brand-left' },
+        h('button', { class: 'icon-btn menu-btn', id: 'menu-btn', type: 'button', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', onclick: openMenu }, icon('menu')),
+        h('div', { class: 'brand', role: 'heading', 'aria-level': '1' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Ready'))),
       h('div', { class: 'brand-side' },
         h('span', { class: 'count', id: 'count' }),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings and backup', onclick: openSettings }, icon('gear')))),
     box));
   updateBarScrolled();
 }
+// Top right of home: how many cards, or "Offline" when there's no signal (everything still works).
+function paintCount() {
+  const count = $('#count');
+  if (!count) return;
+  count.classList.toggle('is-net', !state.online);
+  if (!state.online) {
+    put(count, h('span', { class: 'net', title: 'No signal. Your cards are saved on this phone and still work.' }, icon('offline'), 'Offline'));
+    return;
+  }
+  const ns = state.surgeons.size, np = [...state.procedures.values()].filter(p => state.surgeons.has(p.surgeonId)).length;
+  count.textContent = state.ready ? plural(ns, 'surgeon') + ' · ' + plural(np, 'card') : '';
+}
 function paintHome() {
   const inner = $('#main-in');
   if (!inner) return;
-  const count = $('#count');
-  if (count) {
-    const ns = state.surgeons.size, np = [...state.procedures.values()].filter(p => state.surgeons.has(p.surgeonId)).length;
-    count.textContent = state.ready ? plural(ns, 'surgeon') + ' · ' + plural(np, 'card') : '';
-  }
+  paintCount();
   const clear = $('#q-clear');
   if (clear) clear.hidden = !state.q;
 
@@ -646,13 +679,15 @@ function paintSurgeon() {
         h('h1', { class: 'hero-name' }, s.name),
         (s.specialty || s.hospital) ? h('p', { class: 'hero-spec' }, [s.specialty, s.hospital].filter(Boolean).join(' · ')) : null,
         t ? chip(t.l, null, t.e) : null)),
+    recentCallout([srcFor('surgeons', id)], () => openHistorySheet(sourcesForSurgeon(id), 'Changes · ' + shortName(s.name))),
     kitSection(s),
     factsGrid(s),
     h('section', { class: 'paper' },
       roomPart(s, edit),
       stylePart(s, edit),
       part(h('span', { class: 'lab' }, icon('lock'), 'Private tips'), s.tips ? h('p', { class: 'tips' }, s.tips) : addLine('Add tips only you will see', edit('tips')))),
-    procsSection(id));
+    procsSection(id),
+    historySection(sourcesForSurgeon(id), 'Changes · ' + shortName(s.name)));
 }
 function kitSection(s) {
   const kv = (label, v) => h('div', { class: 'k' }, h('span', { class: 'k-l' }, label), h('span', { class: 'k-v' + (v ? '' : ' is-empty') }, v || 'Not set'));
@@ -766,12 +801,14 @@ function paintProcedure() {
       h('h1', { class: 'proc-name' }, p.name, p.sample ? ' ' : null, p.sample ? h('span', { class: 'tag' }, 'Sample') : null),
       quick.length ? h('div', { class: 'quick' }, quick) : null,
       template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null),
+    recentCallout(sourcesForProcedure(id), () => openHistorySheet(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card'))),
     checkCard,
     p.countNote ? callout('info', 'Count note:', p.countNote) : null,
     sections,
     canEdit() && missing.length ? h('section', { class: 'more' },
       h('h2', { class: 'sec-h' }, 'Add to this card'),
       h('div', { class: 'more-chips' }, missing.map(([label, key]) => h('button', { class: 'more-chip', type: 'button', onclick: edit(key) }, icon('plus'), label)))) : null,
+    historySection(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card')),
     h('section', { class: 'print-cta' },
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => openPrintSheet(id) }, icon('printer'), 'Print this card')));
 }
@@ -856,14 +893,222 @@ function specimenSection(p) {
 function photosSection(p, id) {
   const photos = p.photos || [];
   if (!photos.length) return null;
+  const labels = photos.map(aid => photoLabel(p, aid));
   return h('section', { class: 'stack' },
     h('div', { class: 'stack-head' }, h('h2', { class: 'sec-h' }, 'Setup photos · ' + photos.length)),
-    h('div', { class: 'ph-grid' }, photos.map((aid, i) => h('button', { class: 'ph-view', type: 'button', 'aria-label': 'Open setup photo ' + (i + 1), onclick: () => openLightbox(photos, i) }, photoImg(aid, 'Setup photo ' + (i + 1))))));
+    h('div', { class: 'ph-grid' }, photos.map((aid, i) => h('button', { class: 'ph-view', type: 'button', 'aria-label': 'Open setup photo ' + (i + 1) + (labels[i] ? ', ' + labels[i] : ''), onclick: () => openLightbox(photos, i, labels) },
+      photoImg(aid, labels[i] || 'Setup photo ' + (i + 1)),
+      labels[i] ? h('span', { class: 'ph-cap', 'aria-hidden': 'true' }, labels[i]) : null))));
+}
+
+/* ---------- Change history: what changed, when, and who changed it ---------- */
+const HX_FMT = { lab, glove: gloveText };
+function timeText(d) { try { return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function dayKey(d) { return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+function dayLabel(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const today = new Date();
+  const yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (dayKey(d) === dayKey(today)) return 'Today';
+  if (dayKey(d) === dayKey(yest)) return 'Yesterday';
+  try { return d.toLocaleDateString(undefined, d.getFullYear() === today.getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }); }
+  catch (e) { return shortDate(iso); }
+}
+// "today 12:31 AM", "yesterday 4:05 PM", "Wed, Dec 2 4:05 PM"
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const day = dayLabel(iso);
+  return (day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day) + ' ' + timeText(d);
+}
+function srcFor(kind, id) {
+  const doc = state[kind].get(id);
+  if (!doc) return null;
+  if (kind === 'surgeons') return { kind, id, doc, title: doc.name || 'Surgeon', sub: 'Surgeon details' };
+  const s = state.surgeons.get(doc.surgeonId) || {};
+  return { kind, id, doc, title: doc.name || 'Procedure card', sub: s.name || '' };
+}
+function sourcesForSurgeon(sid) { return [srcFor('surgeons', sid), ...procsFor(sid).map(([pid]) => srcFor('procedures', pid))].filter(Boolean); }
+function sourcesForProcedure(pid) {
+  const p = state.procedures.get(pid);
+  return [srcFor('procedures', pid), p ? srcFor('surgeons', p.surgeonId) : null].filter(Boolean);
+}
+function allSources() {
+  const out = [...state.surgeons.keys()].map(id => srcFor('surgeons', id));
+  for (const [pid, p] of state.procedures) if (state.surgeons.has(p.surgeonId)) out.push(srcFor('procedures', pid));
+  return out.filter(Boolean);
+}
+function groupByDay(items) {
+  const groups = [];
+  for (const x of items) {
+    const label = dayLabel(x.entry.at) || 'Earlier';
+    const last = groups[groups.length - 1];
+    if (last && last[0] === label) last[1].push(x); else groups.push([label, [x]]);
+  }
+  return groups;
+}
+// One change, drawn as "Glove size  ~~7~~ → 7½" or "Sutures  + 2-0 Vicryl  − 0 Vicryl".
+// inline: spans instead of list items, for use inside a button.
+function changeItem(kind, c, inline) {
+  const d = HX.describe(kind, c, HX_FMT);
+  const wrap = (...kids) => h(inline ? 'span' : 'li', { class: 'chg-row' }, ...kids);
+  const label = h('span', { class: 'chg-l' }, d.label);
+  if (d.note) return wrap(label, h('span', { class: 'chg-v' }, d.note));
+  if (d.added || d.removed) {
+    return wrap(label, h('span', { class: 'chg-v chg-items' },
+      d.added.map(t => h('span', { class: 'chg-add' }, h('span', { class: 'sr-only' }, 'added '), '+ ' + t)),
+      d.removed.map(t => h('span', { class: 'chg-del' }, h('span', { class: 'sr-only' }, 'removed '), '− ' + t))));
+  }
+  // Filled in for the first time, or cleared: just the one value.
+  if (!d.from) return wrap(label, h('span', { class: 'chg-v' }, h('span', { class: 'chg-add' }, h('span', { class: 'sr-only' }, 'added '), '+ ' + d.to)));
+  if (!d.to) return wrap(label, h('span', { class: 'chg-v' }, h('span', { class: 'chg-del' }, h('span', { class: 'sr-only' }, 'removed '), '− ' + d.from)));
+  return wrap(label, h('span', { class: 'chg-v' },
+    h('span', { class: 'sr-only' }, 'was '), h('s', { class: 'chg-from' }, d.from),
+    h('span', { class: 'chg-arrow', 'aria-hidden': 'true' }, '→'),
+    h('span', { class: 'sr-only' }, ', now '),
+    h('b', { class: 'chg-to' }, d.to)));
+}
+function entryHead(x) {
+  const e = x.entry;
+  if (e.created) return x.kind === 'surgeons' ? 'Surgeon added' : 'Card added';
+  if (e.undo) return 'Undid the change from ' + fmtWhen(e.undo);
+  return null;
+}
+function entryChanges(x, inline) {
+  return x.entry.created ? [] : HX.visibleChanges(x.kind, x.entry.changes).map(c => changeItem(x.kind, c, inline));
+}
+// Flagged at the top of a card when it changed in the last two weeks.
+function recentCallout(sources, onSee) {
+  const now = Date.now();
+  const hits = sources.filter(Boolean).map(src => ({ src, e: HX.recentChange(src.doc, now) })).filter(x => x.e)
+    .sort((a, b) => String(b.e.at).localeCompare(String(a.e.at)));
+  if (!hits.length) return null;
+  const top = hits[0];
+  const all = hits.flatMap(x => HX.visibleChanges(x.src.kind, x.e.changes).map(c => HX.summary(x.src.kind, c, HX_FMT)));
+  const shown = all.slice(0, 3);
+  return h('section', { class: 'recent', 'aria-label': 'Changed recently' },
+    h('div', { class: 'recent-head' }, icon('clock'),
+      h('p', null, h('b', null, 'Changed ' + fmtWhen(top.e.at)), top.e.by ? ' by ' + top.e.by : '')),
+    h('ul', { class: 'recent-list' }, shown.map(t => h('li', null, t))),
+    h('div', { class: 'recent-foot' },
+      all.length > shown.length ? h('span', { class: 'recent-more' }, '+ ' + plural(all.length - shown.length, 'more change')) : h('span'),
+      h('button', { class: 'btn btn-sm recent-btn', type: 'button', onclick: onSee }, 'See changes')));
+}
+// At the bottom of a card: the latest change, and a button for the full list.
+function historySection(sources, title) {
+  const all = HX.timeline(sources.filter(Boolean));
+  const last = all[0];
+  const items = last ? entryChanges(last) : [];
+  const head = last ? entryHead(last) : null;
+  return h('section', { class: 'paper hist' },
+    part(h('span', { class: 'lab' }, icon('clock'), 'Changes'),
+      last ? h('p', { class: 'hist-meta' }, h('b', null, last.title), ' · ', [fmtWhen(last.entry.at), last.entry.by].filter(Boolean).join(' · ')) : null,
+      head ? h('p', { class: 'hist-head' }, head) : null,
+      items.length ? h('ul', { class: 'chg' }, items.slice(0, 4)) : null,
+      items.length > 4 ? h('p', { class: 'muted' }, '+ ' + plural(items.length - 4, 'more')) : null,
+      last
+        ? h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => openHistorySheet(sources, title) }, icon('clock'), 'See all changes · ' + all.length)
+        : h('p', { class: 'muted' }, 'No changes yet. From now on, every edit shows up here: what changed, when, and who changed it.')));
+}
+function nameForm(onSaved, id) {
+  const input = h('input', { class: 'input', id: id || null, type: 'text', value: state.me, placeholder: 'e.g. Nawal O.', maxlength: 40, autocomplete: 'off', autocapitalize: 'words', 'aria-label': 'Your name or initials' });
+  const btn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, 'Save');
+  const save = async () => {
+    state.me = input.value.trim().replace(/\s+/g, ' ').slice(0, 40);
+    input.value = state.me;
+    await store.setMeta('me', state.me);
+    toast(state.me ? 'Your name is saved' : 'Name removed');
+    if (onSaved) onSaved();
+  };
+  btn.addEventListener('click', save);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  return h('div', { class: 'name-form' }, input, btn);
+}
+function nameNudge(after) {
+  return h('div', { class: 'banner banner-name' }, icon('user'),
+    h('div', { class: 'banner-txt' },
+      h('b', null, 'Add your name to your changes'),
+      h('p', null, 'Then everyone who uses these cards can see who changed what.'),
+      nameForm(after)));
+}
+// The full list of changes for a surgeon or a card, newest first. The newest change can be undone.
+function openHistorySheet(sources, title) {
+  const body = h('div', { class: 'form hist-sheet' });
+  const paint = () => {
+    const fresh = sources.filter(Boolean).map(s => srcFor(s.kind, s.id)).filter(Boolean);
+    const all = HX.timeline(fresh);
+    const top = all[0];
+    const undoable = top && top.newest && canEdit() && HX.canUndo(top.doc) ? top : null;
+    put(body,
+      !state.me ? nameNudge(paint) : null,
+      all.length ? groupByDay(all).map(([day, items]) => h('section', { class: 'stack' },
+        h('h3', { class: 'sec-h' }, day),
+        h('div', { class: 'list' }, items.map(x => {
+          const head = entryHead(x);
+          const changes = entryChanges(x);
+          return h('div', { class: 'hist-row' },
+            h('div', { class: 'hist-top' },
+              h('span', { class: 'hist-what' }, x.title, x.sub ? h('span', { class: 'hist-sub' }, ' · ' + x.sub) : null),
+              h('span', { class: 'hist-when' }, [timeText(new Date(x.entry.at)), x.entry.by].filter(Boolean).join(' · '))),
+            head ? h('p', { class: 'hist-head' }, head) : null,
+            changes.length ? h('ul', { class: 'chg' }, changes) : null,
+            x === undoable ? h('button', { class: 'btn btn-quiet btn-sm hist-undo', type: 'button', onclick: async e => {
+              e.currentTarget.disabled = true;
+              await undoLatest(x.kind, x.id);
+              paint();
+            } }, icon('undo'), 'Undo this change') : null);
+        })))) : h('p', { class: 'muted' }, 'No changes yet. From now on, every edit shows up here.'),
+      h('p', { class: 'hint hist-note' }, icon('info'), 'Changes are saved with the card, so they come along in backups. Temper faces and private tips are never listed.'));
+  };
+  paint();
+  openSheet({ title: title || 'Changes', body, viewOnly: true });
+}
+async function undoLatest(kind, id) {
+  const doc = state[kind].get(id);
+  if (!doc || !HX.canUndo(doc)) return;
+  const next = HX.undone(kind, doc, state.me, nowIso());
+  next.updatedAt = nowIso();
+  try { await saveDoc(kind, id, next); toast('Change undone'); }
+  catch (e) { toast(saveError(), true); }
+}
+// Every change on this phone, newest first.
+function paintChanges() {
+  const inner = $('#main-in');
+  if (!inner) return;
+  if (!state.ready) { put(inner, banners(), skeletonList()); return; }
+  const all = HX.timeline(allSources()).slice(0, 200);
+  const open = x => go(x.kind === 'surgeons' ? { name: 'surgeon', id: x.id } : { name: 'procedure', id: x.id });
+  put(inner,
+    banners(),
+    h('section', { class: 'page-head' },
+      h('h1', { class: 'page-title' }, 'Recent changes'),
+      h('p', { class: 'hero-spec' }, 'Every edit to your cards: what changed, when, and who changed it.')),
+    !state.me ? nameNudge(paintChanges) : null,
+    all.length
+      ? groupByDay(all).map(([day, items]) => h('section', { class: 'stack' },
+          h('h2', { class: 'sec-h' }, day),
+          h('div', { class: 'list' }, items.map(x => {
+            const head = entryHead(x);
+            const changes = entryChanges(x, true);
+            return h('button', { class: 'row hist-link', type: 'button', onclick: () => open(x) },
+              x.kind === 'surgeons' ? avatar(x.doc, 'sm') : h('span', { class: 'proc-ic', 'aria-hidden': 'true' }, icon('card')),
+              h('span', { class: 'row-main' },
+                h('span', { class: 'row-title' }, h('span', { class: 't' }, x.title)),
+                h('span', { class: 'row-sub' }, [x.sub, timeText(new Date(x.entry.at)), x.entry.by].filter(Boolean).join(' · ')),
+                head ? h('span', { class: 'hist-head' }, head) : null,
+                changes.length ? h('span', { class: 'chg' }, changes.slice(0, 3)) : null,
+                changes.length > 3 ? h('span', { class: 'muted' }, '+ ' + plural(changes.length - 3, 'more')) : null),
+              icon('chev'));
+          }))))
+      : h('div', { class: 'empty' },
+          h('p', { class: 'empty-t' }, 'No changes yet'),
+          h('p', { class: 'empty-s' }, 'When a card is edited, it shows up here with what changed, when, and who changed it.')));
 }
 
 /* ---------- Photo viewer ---------- */
 let lbKeys = null;
-function openLightbox(ids, start) {
+function openLightbox(ids, start, labels) {
   let i = start;
   const img = h('img', { class: 'lb-img', alt: '' });
   const counter = h('span', { class: 'lb-count' });
@@ -871,8 +1116,9 @@ function openLightbox(ids, start) {
     i = (n + ids.length) % ids.length;
     img.removeAttribute('src');
     photoURL(ids[i]).then(url => { if (url) img.src = url; }).catch(() => {});
-    img.alt = 'Setup photo ' + (i + 1) + ' of ' + ids.length;
-    counter.textContent = (i + 1) + ' / ' + ids.length;
+    const label = (labels && labels[i]) || '';
+    img.alt = (label ? label + ', s' : 'S') + 'etup photo ' + (i + 1) + ' of ' + ids.length;
+    counter.textContent = (label ? label + ' · ' : '') + (i + 1) + ' / ' + ids.length;
   };
   const stage = h('div', { class: 'lb-stage' }, img);
   const closeBtn = h('button', { class: 'lb-btn', type: 'button', 'aria-label': 'Close photos', onclick: closeLightbox }, icon('x'));
@@ -1316,9 +1562,10 @@ async function addFromDirectory(x, hospitalId) {
   const hx = HL.hospitalById(hospitalId) || homeHospitalFor(x);
   const blank = { hand: '', side: '', pace: '', comms: '', gloveSize: '', gloveNotes: '', gown: '', roomTemp: '', lighting: '', music: '', temper: '', quizzes: '', learners: '', anticipate: '', timeout: '', tips: '' };
   const sid = newId();
+  const at = nowIso();
   await saveDoc('surgeons', sid, Object.assign(blank, {
     name: x.name, specialty: x.specialty, hospital: hx ? hx.name : '', hospitalId: hx ? hx.id : '', npi: x.npi || '',
-    createdAt: nowIso(), updatedAt: nowIso(),
+    createdAt: at, updatedAt: at, history: [{ at, by: state.me, created: true }],
   }));
   return sid;
 }
@@ -1501,6 +1748,7 @@ function openSurgeonSheet(id, prefillName, scrollKey) {
     if (!requireField(form, 'sf-name', !!body.name)) return;
     body.createdAt = s.createdAt || nowIso();
     body.updatedAt = nowIso();
+    HX.record('surgeons', id ? s : null, body, state.me, body.updatedAt);
     const sid = id || newId();
     ctl.setBusy(true);
     try { await saveDoc('surgeons', sid, body); }
@@ -1595,7 +1843,7 @@ async function shrinkPhoto(file) {
   throw new Error('unsupported');
 }
 function photoField(draft, onChange) {
-  const grid = h('div', { class: 'ph-grid' });
+  const grid = h('div', { class: 'ph-grid ph-edit' });
   const file = h('input', { type: 'file', accept: 'image/*', multiple: true, id: 'pf-file', class: 'sr-only', tabindex: '-1' });
   file.addEventListener('change', () => {
     const files = [...file.files];
@@ -1624,23 +1872,32 @@ function photoField(draft, onChange) {
     }
   }
   function paint() {
-    const tiles = draft.photos.map((t, i) => h('div', { class: 'ph-tile' + (t.uploading ? ' is-up' : '') },
-      t.preview ? h('img', { src: t.preview, alt: 'Setup photo ' + (i + 1) }) : photoImg(t.id, 'Setup photo ' + (i + 1)),
-      t.uploading
-        ? h('span', { class: 'ph-spin', role: 'status', 'aria-label': 'Adding photo' })
-        : h('button', { type: 'button', class: 'ph-del', 'aria-label': 'Remove photo ' + (i + 1), onclick: () => { draft.photos.splice(draft.photos.indexOf(t), 1); paint(); onChange(); } }, icon('x'))));
+    const tiles = draft.photos.map((t, i) => {
+      // What the photo shows: Back table, Mayo stand… Printed under the photo.
+      const sel = h('select', { class: 'ph-sel' + (t.label ? ' is-set' : ''), 'aria-label': 'What photo ' + (i + 1) + ' shows' },
+        h('option', { value: '' }, 'Add label'),
+        PHOTO_LABELS.map(([v, l]) => h('option', { value: v, selected: t.label === v }, l)));
+      sel.addEventListener('change', () => { t.label = sel.value; sel.classList.toggle('is-set', !!sel.value); onChange(); });
+      return h('div', { class: 'ph-item' },
+        h('div', { class: 'ph-tile' + (t.uploading ? ' is-up' : '') },
+          t.preview ? h('img', { src: t.preview, alt: 'Setup photo ' + (i + 1) }) : photoImg(t.id, 'Setup photo ' + (i + 1)),
+          t.uploading
+            ? h('span', { class: 'ph-spin', role: 'status', 'aria-label': 'Adding photo' })
+            : h('button', { type: 'button', class: 'ph-del', 'aria-label': 'Remove photo ' + (i + 1), onclick: () => { draft.photos.splice(draft.photos.indexOf(t), 1); paint(); onChange(); } }, icon('x'))),
+        sel);
+    });
     put(grid, tiles, h('button', { type: 'button', class: 'ph-add', id: 'pf-add', onclick: () => file.click() }, icon('camera'), h('span', null, 'Add photo')));
   }
   paint();
   return h('div', { class: 'field' }, grid, file,
-    h('p', { class: 'hint' }, 'Back table, Mayo stand, positioning. Keep patients, faces and anything with patient information out of the picture.'));
+    h('p', { class: 'hint' }, 'Back table, Mayo stand, positioning. Label each photo so it’s easy to find. Keep patients, faces and anything with patient information out of the picture.'));
 }
 function openProcSheet(pid, surgeonId, scrollKey, template) {
   const base = pid ? (state.procedures.get(pid) || {}) : (template ? fromTemplate(template, surgeonId) : {});
   const p = base;
   const sid = p.surgeonId || surgeonId;
   const s = state.surgeons.get(sid) || {};
-  const draft = { photos: (pid ? (p.photos || []) : []).map(id => ({ id })), fresh: new Set(), closed: false };
+  const draft = { photos: (pid ? (p.photos || []) : []).map(id => ({ id, label: (p.photoLabels && p.photoLabels[id]) || '' })), fresh: new Set(), closed: false };
   let ctl = null;
   const labels = list => list.map(x => x.label);
   datalist('dl-robots', labels(C.ROBOTS));
@@ -1771,12 +2028,14 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
       sutures: g('sutures'), meds: g('meds'),
       specimen: g('specimen'), specimenHandling: g.all('specimenHandling'), specimenNotes: g('specimenNotes'), countNote: g('countNote'),
       photos: draft.photos.map(t => t.id).filter(Boolean),
+      photoLabels: Object.fromEntries(draft.photos.filter(t => t.id && t.label).map(t => [t.id, t.label])),
       notes: g('notes'),
     };
     if (!requireField(form, 'pf-name', !!body.name)) return;
     body.createdAt = p.createdAt || nowIso();
     body.updatedAt = nowIso();
     if (p.sample) body.sample = true;
+    HX.record('procedures', pid ? p : null, body, state.me, body.updatedAt);
     const id = pid || newId();
     ctl.setBusy(true);
     try { await saveDoc('procedures', id, body); }
@@ -1801,9 +2060,11 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
 /* ---------- Sample cards ---------- */
 async function addSamples() {
   const stamp = nowIso();
+  const ago = days => new Date(Date.now() - days * 86400000).toISOString();
   const gen = 'sample-' + newId().slice(0, 10);
   const ortho = 'sample-' + newId().slice(0, 10);
   try {
+    // The samples come with a short change history, to show how it looks.
     await saveDoc('surgeons', gen, {
       name: 'Dr. Maya Sample', specialty: 'General Surgery', hospital: 'Sample Hospital',
       hand: 'right', side: 'left', pace: 'fast', comms: 'both',
@@ -1811,12 +2072,20 @@ async function addSamples() {
       roomTemp: '64°F, likes it cold', lighting: 'Room lights dimmed for the lap portion', music: 'Soft jazz, low volume',
       temper: 'calm', quizzes: 'sometimes', learners: 'likes', anticipate: 'yes', timeout: 'always',
       tips: 'Have the clip applier loaded before she asks.\nKeep the room quiet during the critical view of safety.',
-      sample: true, createdAt: stamp, updatedAt: stamp,
+      sample: true, createdAt: ago(30), updatedAt: ago(2),
+      history: [
+        { at: ago(30), by: 'Sample nurse', created: true },
+        { at: ago(2), by: 'Sample nurse', changes: [{ f: 'gloveSize', from: '6.5', to: '7' }, { f: 'music', from: 'Classic rock', to: 'Soft jazz, low volume' }] },
+      ],
     });
     for (const tid of ['lap-chole', 'open-inguinal-hernia']) {
       const t = C.STANDARD_CARDS.find(x => x.id === tid);
-      const p = Object.assign(fromTemplate(t, gen), { sample: true, createdAt: stamp, updatedAt: stamp });
-      if (tid === 'lap-chole') p.countNote = 'Ports close fast. Start the closing count when the bag comes out.';
+      const p = Object.assign(fromTemplate(t, gen), { sample: true, createdAt: ago(30), updatedAt: ago(30), history: [{ at: ago(30), by: 'Sample nurse', created: true }] });
+      if (tid === 'lap-chole') {
+        p.countNote = 'Ports close fast. Start the closing count when the bag comes out.';
+        p.updatedAt = ago(1);
+        p.history.push({ at: ago(1), by: 'Sample nurse', changes: [{ f: 'countNote', from: '', to: p.countNote }] });
+      }
       await saveDoc('procedures', 'sample-' + newId().slice(0, 10), p);
     }
     await saveDoc('surgeons', ortho, {
@@ -1845,7 +2114,7 @@ async function addSamples() {
 
 /* ---------- Print a procedure card ---------- */
 // Regular letter-size paper. The temper face, private tips and time-out rating never print.
-const PRINT_FNS = { lab, gloveText, approachText };
+const PRINT_FNS = { lab, gloveText, approachText, photoLabel };
 let printTitle = null;
 let printAuto = false;
 function isMobile() { return isIOS() || /android/i.test(navigator.userAgent); }
@@ -1993,7 +2262,7 @@ function openPrintSheet(pid) {
 
 /* ---------- Settings: install, backup, restore, about ---------- */
 let pendingBackup = null;
-function openSettings() {
+function openSettings(focusKey) {
   const status = h('p', { class: 'hint', id: 'backup-status' }, state.lastBackup ? 'Last backup: ' + shortDate(state.lastBackup) : 'No backup yet.');
   const saveAgain = h('button', { class: 'btn btn-primary btn-block', type: 'button', hidden: true, onclick: () => shareBackup(pendingBackup, saveAgain, status) }, icon('download'), 'Save the backup file');
   const backupBtn = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => makeBackup(backupBtn, saveAgain, status) }, icon('download'), 'Back up now');
@@ -2013,6 +2282,10 @@ function openSettings() {
         : h('p', { class: 'hint' }, 'Open your browser’s menu and choose Install app or Add to Home Screen.'));
   const body = h('div', { class: 'form' },
     installPart,
+    h('section', { class: 'group', id: 'set-me' },
+      h('h3', { class: 'group-h' }, 'Your name on changes'),
+      h('p', null, 'Saved with every change you make to a card, so everyone who uses these cards can see who changed what. Initials are fine.'),
+      nameForm(null, 'set-me-input')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Backup'),
       h('p', null, 'Your cards are saved only on this phone. Back up now and then, and keep the file somewhere safe like iCloud Drive, Google Drive or email, so a new phone can get everything back.'),
@@ -2023,9 +2296,13 @@ function openSettings() {
       h('h3', { class: 'group-h' }, 'Privacy'),
       h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces and private tips stay on this phone.')),
     h('section', { class: 'group' },
+      h('h3', { class: 'group-h' }, 'Works without signal'),
+      h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so OR Ready works in the OR even with no signal. Changes you make offline are saved right away.')),
+    h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'About'),
       h('p', null, 'OR Ready ' + APP_VERSION + '. Preference cards for OR nurses and surgical techs. Standard cards are starting points; always check them against your hospital’s own cards.')));
-  openSheet({ title: 'Settings', body, viewOnly: true });
+  openSheet({ title: 'Settings', body, viewOnly: true, scrollTo: focusKey === 'me' ? 'set-me' : null });
+  if (focusKey === 'me') requestAnimationFrame(() => { const el = $('#set-me-input'); if (el) el.focus({ preventScroll: true }); });
 }
 async function makeBackup(btn, saveAgain, status) {
   btn.disabled = true;
@@ -2099,6 +2376,87 @@ async function runRestore(parsed, box) {
   } catch (e) { toast('Couldn’t restore that backup.', true); }
 }
 
+/* ---------- Side menu ---------- */
+// Slides in from the left: every place in the app, one tap each.
+let menuKeys = null;
+let menuTimer = null;
+function openMenu() {
+  const root = $('#menu-root');
+  if (!root) return;
+  if (root.firstChild) {
+    if (root.classList.contains('open')) return;
+    clearTimeout(menuTimer);   // still sliding out: finish that first
+    root.replaceChildren();
+  }
+  const pick = fn => () => { closeMenu(); fn(); };
+  const item = (ic, label, sub, fn, extra) => h('button', { class: 'menu-item', type: 'button', onclick: pick(fn) },
+    h('span', { class: 'menu-ic', 'aria-hidden': 'true' }, icon(ic)),
+    h('span', { class: 'menu-txt' }, h('span', { class: 'menu-l' }, label), sub ? h('span', { class: 'menu-s' }, sub) : null),
+    extra || null,
+    icon('chev'));
+  const ns = state.surgeons.size;
+  const np = [...state.procedures.values()].filter(p => state.surgeons.has(p.surgeonId)).length;
+  const all = state.ready ? HX.timeline(allSources()) : [];
+  const last = all[0];
+  const week = all.filter(x => !x.entry.created && Date.now() - Date.parse(x.entry.at) < 7 * 86400000).length;
+  const hosp = hospitals();
+  const atHospital = x => [...state.surgeons.values()].filter(s => norm(s.hospital) === norm(x)).length;
+  const goHomeWith = hospital => () => { state.hospital = hospital; state.q = ''; goHome(); };
+  const panel = h('div', { class: 'menu', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
+    h('div', { class: 'menu-head' },
+      h('div', { class: 'brand' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Ready')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close menu', onclick: () => closeMenu() }, icon('x'))),
+    h('nav', { class: 'menu-body', 'aria-label': 'OR Ready' },
+      h('div', { class: 'menu-group' },
+        item('home', 'All cards', state.ready ? plural(ns, 'surgeon') + ' · ' + plural(np, 'card') : '', goHomeWith('')),
+        item('clock', 'Recent changes', last ? 'Last change ' + fmtWhen(last.entry.at) : 'What changed, when, and who', () => { if (state.view.name !== 'changes') go({ name: 'changes' }); },
+          week ? h('span', { class: 'menu-badge', 'aria-label': plural(week, 'change') + ' this week' }, String(week)) : null),
+        item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
+        item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList())),
+      hosp.length ? h('div', { class: 'menu-group' },
+        h('h2', { class: 'menu-h' }, 'Your hospitals'),
+        hosp.map(x => item('hospital', x, plural(atHospital(x), 'surgeon'), goHomeWith(x)))) : null,
+      h('div', { class: 'menu-group' },
+        h('h2', { class: 'menu-h' }, 'Settings'),
+        item('user', 'Your name on changes', state.me || 'Not set yet', () => openSettings('me')),
+        item('download', 'Back up & restore', state.lastBackup ? 'Last backup ' + shortDate(state.lastBackup) : 'No backup yet', () => openSettings()),
+        isStandalone() ? null : item('phone', 'Put it on your home screen', 'Opens full screen, works without signal', () => openSettings())),
+      h('p', { class: 'menu-foot' }, icon(state.online ? 'lock' : 'offline'),
+        state.online ? 'Saved on this phone. Works without signal.' : 'No signal right now. Your cards still work.')));
+  put(root, h('div', { class: 'menu-scrim', onclick: () => closeMenu() }), panel);
+  document.documentElement.classList.add('locked');
+  menuKeys = e => {
+    if (e.key === 'Escape') { closeMenu(); return; }
+    if (e.key !== 'Tab') return;
+    // Keep the keyboard inside the menu while it's open.
+    const els = [...panel.querySelectorAll('button')];
+    const first = els[0], lastEl = els[els.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus(); }
+    else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener('keydown', menuKeys);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    root.classList.add('open');
+    const first = panel.querySelector('.menu-item');
+    if (first) first.focus({ preventScroll: true });
+  }));
+}
+function closeMenu(instant) {
+  const root = $('#menu-root');
+  if (!root || !root.firstChild) return;
+  if (menuKeys) document.removeEventListener('keydown', menuKeys);
+  menuKeys = null;
+  root.classList.remove('open');
+  const done = () => {
+    root.replaceChildren();
+    if (!$('#sheet-root').firstChild && !$('#lb-root').firstChild) document.documentElement.classList.remove('locked');
+    const btn = $('#menu-btn');
+    if (btn && !$('#sheet-root').firstChild && document.activeElement === document.body) btn.focus({ preventScroll: true });
+  };
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (instant || reduce) done(); else { clearTimeout(menuTimer); menuTimer = setTimeout(done, 220); }
+}
+
 /* ---------- Toast ---------- */
 let toastTimer = null;
 function toast(msg, isError) {
@@ -2141,6 +2499,10 @@ function start() {
   put(fab, icon('plus'), 'Add surgeon');
   fab.addEventListener('click', () => openSurgeonSheet(null));
   window.addEventListener('scroll', updateBarScrolled, { passive: true });
+  // No signal in the OR is normal: everything is saved on the phone. Home just says "Offline".
+  const net = () => { const on = navigator.onLine !== false; if (on !== state.online) { state.online = on; paintCount(); } };
+  window.addEventListener('online', net);
+  window.addEventListener('offline', net);
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; refresh(); });
   window.addEventListener('appinstalled', () => { installPrompt = null; refresh(); });
   // Printing from the browser's own menu on a procedure card prints the paper version too.
