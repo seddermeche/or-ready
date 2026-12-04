@@ -623,6 +623,27 @@ textarea.input { resize: vertical; min-height: 84px; }
 .name-form .btn { flex: none; min-height: 46px; }
 .banner-name > .ic { color: var(--pink-deep); }
 
+/* Instrument pictures */
+.ia-svg * { vector-effect: non-scaling-stroke; }
+.pull-list li.has-art { display: flex; align-items: center; gap: 10px; }
+.pull-list li.has-art .pull-item { flex: 1; min-width: 0; }
+.ia-thumb { flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); cursor: pointer; }
+.ia-thumb .ia-svg { width: 38px; height: 38px; stroke-width: 1.5px; }
+.ia-thumb:active { background: var(--accent-soft); }
+.ia-view { align-items: center; text-align: center; }
+.ia-big { display: grid; place-items: center; width: min(100%, 280px); aspect-ratio: 1; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+.ia-big .ia-svg { width: 86%; height: 86%; stroke-width: 2.4px; }
+.ia-name { font-family: var(--font-display); font-weight: 800; font-stretch: 106%; font-size: 22px; line-height: 1.15; }
+.ia-kind { color: var(--pink-deep); font-weight: 700; }
+.ia-note { display: flex; align-items: flex-start; gap: 6px; text-align: left; }
+.ia-note .ic { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--ink-3); }
+.ia-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 520px) { .ia-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.ia-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.ia-cell .ia-svg { width: 64px; height: 64px; stroke-width: 1.8px; }
+.ia-back { align-self: flex-start; margin-left: -10px; }
+.ia-cell-t { font-size: 13px; font-weight: 700; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+
 /* Share a card */
 .print-cta { display: flex; flex-wrap: wrap; gap: 8px; }
 .print-cta .btn { flex: 1 1 140px; }

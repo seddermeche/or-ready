@@ -10,8 +10,9 @@ import * as HL from './hospitals.js';
 import * as HX from './history.js';
 import * as V from './voice.js';
 import * as SH from './share.js';
+import * as ART from './art.js';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -127,6 +128,7 @@ const ICONS = {
   share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/>',
+  scissors: '<circle cx="6" cy="17.5" r="2.8"/><circle cx="6" cy="6.5" r="2.8"/><path d="M8.3 8.2 20 18M8.3 15.8 20 6"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9.5 9.5h.01M14.5 9.5h.01"/>',
   home: '<path d="M4 11 12 4.5l8 6.5"/><path d="M6 9.5V20h4.5v-5.5h3V20H18V9.5"/>',
@@ -918,7 +920,11 @@ function pullPart(title, key, text, pid) {
     const cid = 'pull-' + key + '-' + i;
     const box = h('input', { type: 'checkbox', id: cid, class: 'sr-only', checked: set.has(k) });
     box.addEventListener('change', () => { if (box.checked) set.add(k); else set.delete(k); update(); });
-    return h('li', null, h('label', { class: 'pull-item', for: cid }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')), h('span', { class: 'pull-t' }, it)));
+    // Instruments get a little drawing; tap it for a bigger one and what it's for.
+    const art = key === 'inst' || key === 'hold' ? ART.artKey(it) : null;
+    return h('li', { class: art ? 'has-art' : null },
+      h('label', { class: 'pull-item', for: cid }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')), h('span', { class: 'pull-t' }, it)),
+      art ? h('button', { class: 'ia-thumb', type: 'button', 'aria-label': 'Picture of ' + it, onclick: () => openArtSheet(it, art) }, artEl(art, it)) : null);
   }));
   update();
   return h('div', { class: 'part' }, h('h3', { class: 'sub-h' }, h('span', null, title), counter), list);
@@ -1464,6 +1470,47 @@ function openPasteSheet() {
       pasteBtn, area,
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => use(area.value) }, 'Add this card')));
   ctl = openSheet({ title: 'Add a shared card', body, viewOnly: true });
+}
+
+/* ---------- Instrument pictures ---------- */
+function artEl(key, label) {
+  const t = document.createElement('template');
+  t.innerHTML = ART.artSvg(key, label);   // our own drawings; the label is cleaned for the attribute
+  return t.content.firstElementChild;
+}
+function artDetail(name, key) {
+  const a = ART.artInfo(key);
+  return h('section', { class: 'group ia-view' },
+    h('div', { class: 'ia-big' }, artEl(key, name)),
+    h('h3', { class: 'ia-name' }, name),
+    norm(a.name) !== norm(name) ? h('p', { class: 'ia-kind' }, a.name) : null,
+    h('p', null, a.desc),
+    h('p', { class: 'hint ia-note' }, icon('info'), 'A simple drawing, not to scale. Your hospital’s instruments may look a little different.'));
+}
+function openArtSheet(name, key) {
+  if (!ART.artInfo(key)) return;
+  openSheet({ title: 'Instrument', body: h('div', { class: 'form' }, artDetail(name, key)), viewOnly: true });
+}
+// Every drawing in one place, for learning the names. Tap one for the big picture; Back returns to all.
+function openArtGuide() {
+  const body = h('div', { class: 'form' });
+  const top = () => { const sb = $('#sheet-body'); if (sb) sb.scrollTop = 0; };
+  const grid = () => {
+    put(body,
+      h('p', null, 'Tap a picture to see what it’s for.'),
+      h('div', { class: 'ia-grid' }, ART.ART_KEYS.map(k => {
+        const a = ART.artInfo(k);
+        return h('button', { class: 'ia-cell', type: 'button', onclick: () => one(k) }, artEl(k, a.name), h('span', { class: 'ia-cell-t' }, a.name));
+      })),
+      h('p', { class: 'hint ia-note' }, icon('info'), 'Simple drawings, not to scale. Your hospital’s instruments may look a little different.'));
+    top();
+  };
+  const one = k => {
+    put(body, h('button', { class: 'btn btn-ghost ia-back', type: 'button', onclick: grid }, icon('back'), 'All instruments'), artDetail(ART.artInfo(k).name, k));
+    top();
+  };
+  grid();
+  openSheet({ title: 'Instrument pictures', body, viewOnly: true });
 }
 
 /* ---------- Case check-ins: the screens ---------- */
@@ -2922,7 +2969,8 @@ function openMenu() {
           week ? h('span', { class: 'menu-badge', 'aria-label': plural(week, 'change') + ' this week' }, String(week)) : null),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
         item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList()),
-        item('qr', 'Add a shared card', 'From a link another nurse sent you', () => openPasteSheet())),
+        item('qr', 'Add a shared card', 'From a link another nurse sent you', () => openPasteSheet()),
+        item('scissors', 'Instrument pictures', 'What each instrument looks like', () => openArtGuide())),
       hosp.length ? h('div', { class: 'menu-group' },
         h('h2', { class: 'menu-h' }, 'Your hospitals'),
         hosp.map(x => item('hospital', x, plural(atHospital(x), 'surgeon'), goHomeWith(x)))) : null,
