@@ -12,7 +12,7 @@ import * as V from './voice.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -76,6 +76,8 @@ const state = {
   q: '',
   hospital: '',
   pulled: {},           // procedure id -> Set of checked pull-list items (this visit only)
+  dayPulls: {},         // 'YYYY-MM-DD' -> ticked items on that day's pull list
+  pullRoom: '',         // the room the day's pull list shows ('' = all rooms)
   view: { name: 'home' },
 };
 const memoryPhotos = new Map();
@@ -262,10 +264,10 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
-      store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}),
+      store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}), store.getMeta('dayPulls', {}),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
@@ -275,13 +277,14 @@ async function boot() {
     state.me = typeof me === 'string' ? me : '';
     state.role = ['all', 'scrub', 'circ'].includes(role) ? role : 'all';
     state.cases = cases && typeof cases === 'object' && !Array.isArray(cases) ? cases : {};
+    state.dayPulls = dayPulls && typeof dayPulls === 'object' && !Array.isArray(dayPulls) ? dayPulls : {};
     state.storage = 'device';
   } catch (e) {
     state.storage = 'memory';
   }
   state.ready = true;
   refresh();
-  if (pendingShare) { const code = pendingShare; pendingShare = null; openImportSheet(code); }
+  if (pendingShare) { const code = pendingShare; pendingShare = null; openShared(code); }
 }
 
 let askedPersist = false;
@@ -356,6 +359,7 @@ function urlFor(v) {
   if (v.name === 'procedure') return '#p/' + encodeURIComponent(v.id);
   if (v.name === 'changes') return '#changes';
   if (v.name === 'cases') return '#cases' + (v.day ? '/' + v.day : '');
+  if (v.name === 'pull') return '#pull' + (v.day ? '/' + v.day : '');
   return location.pathname + location.search;
 }
 function parseRoute() {
@@ -367,6 +371,7 @@ function parseRoute() {
   if (kind === 'p' && id) return { name: 'procedure', id };
   if (kind === 'changes') return { name: 'changes' };
   if (kind === 'cases') return { name: 'cases', day: /^\d{4}-\d{2}-\d{2}$/.test(id) ? id : '' };
+  if (kind === 'pull') return { name: 'pull', day: /^\d{4}-\d{2}-\d{2}$/.test(id) ? id : '' };
   return { name: 'home' };
 }
 const scrollMemo = new Map();
@@ -381,7 +386,8 @@ function back() {
   const depth = (history.state && history.state.depth) || 0;
   if (depth > 0) { history.back(); return; }
   const prev = state.view;
-  const target = prev.name === 'procedure' && prev.sid && state.surgeons.has(prev.sid) ? { name: 'surgeon', id: prev.sid } : { name: 'home' };
+  const target = prev.name === 'procedure' && prev.sid && state.surgeons.has(prev.sid) ? { name: 'surgeon', id: prev.sid }
+    : prev.name === 'pull' ? { name: 'cases', day: prev.day } : { name: 'home' };
   history.replaceState({ depth: 0 }, '', urlFor(target));
   show(target, 0);
 }
@@ -417,6 +423,7 @@ function mount() {
   else if (v.name === 'procedure') { barProcedure(); paintProcedure(); }
   else if (v.name === 'changes') { barNav('Recent changes'); paintChanges(); }
   else if (v.name === 'cases') { barNav('My cases'); paintCases(); }
+  else if (v.name === 'pull') { barNav('Pull list'); paintPull(); }
   else { barHome(); paintHome(); }
   updateFab();
 }
@@ -432,6 +439,8 @@ function refresh() {
     paintChanges();
   } else if (v.name === 'cases') {
     paintCases();
+  } else if (v.name === 'pull') {
+    paintPull();
   } else {
     paintHome();
   }
@@ -458,6 +467,7 @@ function updateBarScrolled() {
 function backLabel() {
   const v = state.view;
   if (v.name === 'procedure' && v.sid) { const s = state.surgeons.get(v.sid); if (s) return shortName(s.name); }
+  if (v.name === 'pull') return 'My cases';
   return 'Cards';
 }
 
@@ -895,6 +905,7 @@ function paintProcedure() {
       h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => openVoiceSheet(p.surgeonId, id) }, icon('mic'), 'Say what changed')) : null,
     recentCallout(sourcesForProcedure(id), () => openHistorySheet(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card'))),
     checkCard,
+    wasteCallout(id, p),
     p.countNote ? callout('info', 'Count note:', p.countNote) : null,
     sections,
     canEdit() && missing.length ? h('section', { class: 'more' },
@@ -902,7 +913,8 @@ function paintProcedure() {
       h('div', { class: 'more-chips' }, missing.map(([label, key]) => h('button', { class: 'more-chip', type: 'button', onclick: edit(key) }, icon('plus'), label)))) : null,
     canEdit() && state.surgeons.has(p.surgeonId) ? h('section', { class: 'case-cta' },
       h('button', { class: 'btn btn-pink btn-block', type: 'button', onclick: () => openCheckinSheet(p.surgeonId, id) }, icon('smile'), 'Case done? Log how ' + shortName(s.name) + ' was'),
-      h('p', { class: 'hint' }, icon('lock'), 'Private. A few taps after each case build up their pattern.')) : null,
+      hasWasteItems(p) ? h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => openWasteSheet(id) }, icon('trash'), 'Anything opened and not used?') : null,
+      h('p', { class: 'hint' }, icon('lock'), hasWasteItems(p) ? 'Private. A few taps after each case show their pattern and what goes to waste.' : 'Private. A few taps after each case build up their pattern.')) : null,
     historySection(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card')),
     h('section', { class: 'print-cta' },
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openShareSheet(id) }, icon('qr'), 'Share card'),
@@ -1352,10 +1364,11 @@ function loadQR() {
   return qrJob;
 }
 // Dark squares on white with a quiet border, sized to the screen by CSS. The link's address goes in
-// as text and the card code as capital letters and digits, which QR codes store more tightly.
-function qrSvg(qrcode, base, code) {
+// as text and the code as capital letters and digits, which QR codes store more tightly.
+// prefix is the address up to the code: …/#c/ for a card, …/#l/ for a day's cases.
+function qrSvg(qrcode, prefix, code) {
   const qr = qrcode(0, 'L');
-  qr.addData(base + '#c/', 'Byte');
+  qr.addData(prefix, 'Byte');
   if (/^[A-Z0-9]+$/.test(code)) qr.addData(code, 'Alphanumeric'); else qr.addData(code, 'Byte');
   qr.make();
   const n = qr.getModuleCount(), q = 4, size = n + q * 2;
@@ -1408,7 +1421,7 @@ async function openShareSheet(pid) {
   copyBtn.addEventListener('click', () => copyText(link, 'Link copied'));
   try {
     const qrcode = await loadQR();
-    qrBox.innerHTML = qrSvg(qrcode, shareBase(), code);
+    qrBox.innerHTML = qrSvg(qrcode, shareBase() + '#c/', code);
     qrBox.append(h('p', { class: 'hint qr-hint' }, 'Hold it steady about a foot from her camera.'));
   } catch (e) {
     put(qrBox, h('p', { class: 'hint' }, /overflow/i.test(String((e && e.message) || e)) ? 'This card is too long for one QR code. Send the link instead.' : 'The QR code didn’t load. Send the link instead.'));
@@ -1454,16 +1467,27 @@ async function importCard(card) {
   await saveDoc('procedures', pid, Object.assign({}, card.p, { name, surgeonId: sid, photos: [], createdAt: at, updatedAt: at, history: [{ at, by: state.me, created: true, from: card.from, shared: true }] }));
   return pid;
 }
-async function openImportSheet(code) {
-  let card;
-  try { card = await SH.decode(code); }
+// A link another nurse sent: one card, or a day's cases.
+async function openShared(code) {
+  let got;
+  try { got = await SH.decodeAny(code); }
   catch (e) {
-    toast(e && e.message === 'old-browser' ? 'Update your phone’s software to add shared cards.' : 'That card link didn’t work. Ask for a new one.', true);
+    toast(e && e.message === 'old-browser' ? 'Update your phone’s software to open shared links.' : 'That link didn’t work. Ask for a new one.', true);
     return;
   }
+  if (got.kind === 'lineup') openLineupSheet(got.lineup, code);
+  else openImportSheet(got.card, code);
+}
+// On an iPhone, a link opens in Safari, which keeps its own cards apart from the home-screen app.
+function homeScreenCallout(link) {
+  if (!isIOS() || isStandalone()) return null;
+  return h('div', { class: 'callout callout-info' }, icon('info'), h('div', { class: 'check-txt' },
+    h('p', null, h('strong', null, 'Use OR Ready from your home screen? '), 'It keeps its own cards. Tap Copy, open OR Ready from your home screen, then Menu → Add from a link.'),
+    h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => copyText(link, 'Copied. Now open OR Ready from your home screen.') }, icon('copy'), 'Copy')));
+}
+function openImportSheet(card, code) {
   const s = card.s, p = card.p;
   const mine = surgeonForShare(s);
-  const iosBrowser = isIOS() && !isStandalone();
   const body = h('div', { class: 'form' },
     h('section', { class: 'group' },
       card.from ? h('p', { class: 'form-for' }, 'Shared by ', h('strong', null, card.from)) : null,
@@ -1472,9 +1496,7 @@ async function openImportSheet(code) {
         h('p', { class: 'hint' }, [s.name, s.specialty, s.hospital].filter(Boolean).join(' · ')),
         h('ul', { class: 'share-sum' }, shareSummary(card).map(x => h('li', null, x)))),
       h('p', { class: 'hint' }, mine ? 'It goes with your other cards for ' + state.surgeons.get(mine).name + '. Anything you already filled in for them stays as it is.' : s.name ? s.name + ' will be added to your surgeons.' : ''),
-      iosBrowser ? h('div', { class: 'callout callout-info' }, icon('info'), h('div', { class: 'check-txt' },
-        h('p', null, h('strong', null, 'Use OR Ready from your home screen? '), 'It keeps its own cards. Tap Copy, open OR Ready from your home screen, then Menu → Add a shared card.'),
-        h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => copyText(shareBase() + '#c/' + code, 'Copied. Now open OR Ready from your home screen.') }, icon('copy'), 'Copy'))) : null));
+      homeScreenCallout(shareBase() + '#c/' + code)));
   const ctl = openSheet({ title: 'Add shared card', body, onSave: save });
   ctl.markDirty();
   async function save() {
@@ -1489,13 +1511,13 @@ async function openImportSheet(code) {
 }
 // In the app from the home screen, links open in the browser instead, so the nurse pastes the link here.
 function openPasteSheet() {
-  const area = h('textarea', { class: 'input', rows: 3, placeholder: 'Paste the card link here', 'aria-label': 'Card link', autocapitalize: 'off', spellcheck: 'false' });
+  const area = h('textarea', { class: 'input', rows: 3, placeholder: 'Paste the link here', 'aria-label': 'Link', autocapitalize: 'off', spellcheck: 'false' });
   let ctl = null;
   const use = text => {
     const code = SH.codeFrom(text);
-    if (!code) { toast('That doesn’t look like an OR Ready card link.', true); return; }
+    if (!code) { toast('That doesn’t look like an OR Ready link.', true); return; }
     ctl.close(false);
-    openImportSheet(code);
+    openShared(code);
   };
   const pasteBtn = navigator.clipboard && navigator.clipboard.readText
     ? h('button', { class: 'btn btn-pink btn-block', type: 'button', onclick: async () => {
@@ -1505,10 +1527,10 @@ function openPasteSheet() {
     : null;
   const body = h('div', { class: 'form' },
     h('section', { class: 'group' },
-      h('p', null, 'Got a card from another nurse? Copy her link (press and hold it, then Copy), then paste it here.'),
+      h('p', null, 'Got a card or your cases from another nurse? Copy her link (press and hold it, then Copy), then paste it here.'),
       pasteBtn, area,
-      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => use(area.value) }, 'Add this card')));
-  ctl = openSheet({ title: 'Add a shared card', body, viewOnly: true });
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => use(area.value) }, 'Open this link')));
+  ctl = openSheet({ title: 'Add from a link', body, viewOnly: true });
 }
 
 /* ---------- My cases: tomorrow's lineup, in order ---------- */
@@ -1607,10 +1629,13 @@ function paintCases() {
           h('div', { class: 'stack-head' },
             h('h2', { class: 'sec-h' }, dayName(day) + ' · ' + plural(list.length, 'case')),
             canEdit() ? h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => { state.casesEdit = !state.casesEdit; paintCases(); } }, state.casesEdit ? 'Done' : 'Reorder') : null),
-          h('div', { class: 'list' }, list.map((c, i) => caseRow(day, c, i, list.length))))
+          h('div', { class: 'list' }, list.map((c, i) => caseRow(day, c, i, list.length))),
+          state.casesEdit ? null : h('div', { class: 'case-actions' },
+            h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => go({ name: 'pull', day }) }, icon('check'), 'Pull list for the day'),
+            h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openSendSheet(day) }, icon('share'), 'Send to my team')))
       : h('div', { class: 'empty' },
           h('p', { class: 'empty-t' }, 'No cases for ' + ([dayIso(-1), dayIso(0), dayIso(1)].includes(day) ? dayName(day).toLowerCase() : dayName(day))),
-          h('p', { class: 'empty-s' }, 'Add each case from your cards, with the time and the room. Then open the first one and go case by case.')),
+          h('p', { class: 'empty-s' }, 'Add each case from your cards, with the time and the room, or have the charge nurse line them up and send them to you. Then open the first one and go case by case.')),
     canEdit() ? h('button', { class: 'btn btn-pink btn-block', type: 'button', onclick: () => openCaseSheet(day) }, icon('plus'), 'Add a case') : null,
     h('p', { class: 'hint case-priv' }, icon('lock'), 'No patient names or details here: just the card, the time and the room.'));
 }
@@ -1672,6 +1697,383 @@ function caseNavBar(pid) {
       h('b', null, dayName(nav.day) + ' · Case ' + (nav.idx + 1) + ' of ' + n),
       h('span', null, [fmtTime(c.time), c.room].filter(Boolean).join(' · ') || 'Tap for the whole list')),
     h('button', { class: 'icon-btn', type: 'button', disabled: nav.idx === n - 1, 'aria-label': 'Next case', onclick: () => openCase(nav.day, nav.idx + 1, true) }, icon('right')));
+}
+
+/* ---------- Send to my team: a day's cases in one link ---------- */
+// Whoever makes the assignments lines up the cases, then sends them in a text. The link carries each
+// case's time, room and clinical card, and nothing else: no patient names or details, and none of
+// the private things (temper face, tips, small talk, check-ins, photos).
+function roomKey(r) { return norm(r).replace(/[^a-z0-9]/g, ''); }
+function roomsOf(list) {
+  const seen = new Map();
+  for (const c of list) { const k = roomKey(c.room); if (k && !seen.has(k)) seen.set(k, c.room); }
+  return [...seen];   // [[key, label]]
+}
+function fullDay(day) { try { return new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }); } catch (e) { return day; } }
+function shortDay(day) { try { return new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return day; } }
+function whenText(c) { return [fmtTime(c.time), c.room].filter(Boolean).join(' · '); }
+function roomChips(rooms, count, current, onPick) {
+  return h('div', { class: 'filters', role: 'group', 'aria-label': 'Room' },
+    [['', 'All rooms'], ...rooms].map(([k, label]) => h('button', {
+      type: 'button', class: 'filter' + (current === k ? ' on' : ''), 'aria-pressed': current === k ? 'true' : 'false', onclick: () => onPick(k),
+    }, h('span', { class: 'filter-t' }, label), h('span', { class: 'filter-n' }, String(count(k))))));
+}
+function openSendSheet(day) {
+  const all = casesOn(day);
+  if (!all.length) return;
+  const rooms = roomsOf(all);
+  let room = '', link = '', text = '', job = 0;
+  const roomBox = h('div', { class: 'send-rooms' });
+  const preview = h('ol', { class: 'send-list' });
+  const tooMany = h('p', { class: 'hint', hidden: true }, 'One link holds up to ' + SH.LINEUP_MAX + ' cases. Pick a room to send the rest.');
+  const nameBox = h('div', { class: 'send-name' });
+  const qrBox = h('div', { class: 'qr-box', hidden: true });
+  const sendBtn = h('button', { class: 'btn btn-pink', type: 'button', disabled: true }, icon('share'), 'Send link');
+  const copyBtn = h('button', { class: 'btn btn-quiet', type: 'button', disabled: true }, icon('copy'), 'Copy link');
+  const body = h('div', { class: 'form' },
+    h('section', { class: 'group' },
+      h('p', null, 'Send these cases in a text. She taps the link, and they’re in her ', h('strong', null, 'My cases'), ' with each surgeon’s card ready.'),
+      roomBox, preview, tooMany, nameBox,
+      h('div', { class: 'print-actions' }, sendBtn, copyBtn),
+      qrBox,
+      h('p', { class: 'print-private' }, icon('lock'), 'Only each case’s time, room and card go in the link. No patient names or details. Temper faces, private tips, small talk, check-ins and photos stay on your phone.')));
+  const picked = () => all.filter(c => !room || roomKey(c.room) === room);
+  function paintName() {
+    put(nameBox, state.me ? null : h('div', { class: 'callout callout-info' }, icon('user'), h('div', { class: 'check-txt' },
+      h('p', null, h('strong', null, 'Add your name '), 'so she knows who the cases are from.'),
+      nameForm(() => { paintName(); build(); }))));
+  }
+  async function build() {
+    const mine = ++job;
+    const list = picked().slice(0, SH.LINEUP_MAX);
+    tooMany.hidden = picked().length <= SH.LINEUP_MAX;
+    put(roomBox, rooms.length > 1 ? roomChips(rooms, k => all.filter(c => !k || roomKey(c.room) === k).length, room, k => { room = k; build(); }) : null);
+    put(preview, list.map(c => {
+      const p = state.procedures.get(c.pid);
+      const s = state.surgeons.get(p.surgeonId) || {};
+      return h('li', null, h('span', { class: 'case-when' }, whenText(c) || 'No time set'), h('b', null, p.name), h('span', { class: 'hint' }, s.name || ''));
+    }));
+    sendBtn.disabled = copyBtn.disabled = true;
+    qrBox.hidden = true;
+    const items = list.map(c => { const p = state.procedures.get(c.pid); return { time: c.time, room: c.room, p, s: state.surgeons.get(p.surgeonId) || {} }; });
+    let code;
+    try { code = await SH.encodeLineup(day, items, state.me); }
+    catch (e) { if (mine === job) toast('Couldn’t make a link on this phone.', true); return; }
+    if (mine !== job) return;
+    const roomLabel = room ? (rooms.find(r => r[0] === room) || [])[1] : '';
+    link = shareBase() + '#l/' + code;
+    text = ['Cases for ' + shortDay(day) + (roomLabel ? ' · ' + roomLabel : '') + ':',
+      ...items.map((it, i) => (i + 1) + '. ' + [fmtTime(it.time), it.room, it.p.name, it.s.name].filter(Boolean).join(' · ')),
+      'Tap the link to get them in OR Ready with the cards:'].join('\n');
+    sendBtn.disabled = copyBtn.disabled = false;
+    // A long day makes a QR code too dense to scan from a screen: then the link alone does it.
+    if (code.length > 2000) return;
+    try {
+      const qrcode = await loadQR();
+      if (mine !== job) return;
+      qrBox.innerHTML = qrSvg(qrcode, shareBase() + '#l/', code);
+      qrBox.append(h('p', { class: 'hint qr-hint' }, 'Standing together? She can point her camera here.'));
+      qrBox.hidden = false;
+    } catch (e) { /* too many cases for one QR code: the link carries them */ }
+  }
+  sendBtn.addEventListener('click', async () => {
+    if (navigator.share) {
+      try { await navigator.share({ title: 'OR Ready · ' + shortDay(day), text, url: link }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    copyText(text + '\n' + link, 'Copied. Paste it in a text or email.');
+  });
+  copyBtn.addEventListener('click', () => copyText(link, 'Link copied'));
+  openSheet({ title: 'Send to my team', body, viewOnly: true });
+  paintName();
+  build();
+}
+// The card on this phone for a case someone sent: same surgeon, and the same procedure name
+// (or the only card started from the same standard card).
+function lineupMatch(card) {
+  const sid = surgeonForShare(card.s);
+  if (!sid) return null;
+  const procs = procsFor(sid);
+  let hit = procs.find(([, x]) => norm(x.name) === norm(card.p.name));
+  if (!hit && card.p.templateId) {
+    const same = procs.filter(([, x]) => x.templateId && x.templateId === card.p.templateId);
+    if (same.length === 1) hit = same[0];
+  }
+  return hit ? hit[0] : null;
+}
+function openLineupSheet(lu, code) {
+  const have = casesOn(lu.day);
+  let mode = have.length ? 'replace' : 'add';
+  const newCards = new Set(lu.cases.filter(c => !lineupMatch(c.card)).map(c => norm(c.card.s.name) + '|' + norm(c.card.p.name))).size;
+  const n = lu.cases.length;
+  const modeBox = h('div', { class: 'lu-mode' });
+  const go2 = h('button', { class: 'btn btn-pink btn-block', type: 'button' }, icon('calendar'), 'Put ' + plural(n, 'case') + ' in My cases');
+  const paintMode = () => {
+    if (!have.length) return;
+    const opt = (v, label) => h('button', { type: 'button', class: 'filter' + (mode === v ? ' on' : ''), 'aria-pressed': mode === v ? 'true' : 'false', onclick: () => { mode = v; paintMode(); } }, label);
+    put(modeBox,
+      h('p', { class: 'hint' }, 'You already have ' + plural(have.length, 'case') + ' for ' + (dayName(lu.day) === 'Today' || dayName(lu.day) === 'Tomorrow' ? dayName(lu.day).toLowerCase() : fullDay(lu.day)) + '.'),
+      h('div', { class: 'filters', role: 'group', 'aria-label': 'Your cases for that day' }, opt('replace', 'Replace them'), opt('add', 'Keep them and add these')));
+  };
+  const body = h('div', { class: 'form' },
+    h('section', { class: 'group' },
+      h('p', { class: 'form-for' }, lu.from ? h('strong', null, lu.from) : 'Someone', ' sent you ' + plural(n, 'case') + ' for ', h('strong', null, fullDay(lu.day)), '.'),
+      h('ol', { class: 'send-list' }, lu.cases.map(c => h('li', null,
+        h('span', { class: 'case-when' }, whenText(c) || 'No time set'),
+        h('b', null, c.card.p.name),
+        h('span', { class: 'lu-sub' }, h('span', { class: 'hint' }, c.card.s.name || ''),
+          lineupMatch(c.card) ? h('span', { class: 'tag' }, 'Card on your phone') : h('span', { class: 'tag tag-new' }, 'New card'))))),
+      newCards ? h('p', { class: 'hint' }, plural(newCards, 'new card') + ' will be added to your surgeons. Cards you already have stay as they are.') : null,
+      modeBox,
+      homeScreenCallout(shareBase() + '#l/' + code),
+      go2,
+      h('p', { class: 'print-private' }, icon('lock'), 'Just the cards, the times and the rooms. No patient names or details.')));
+  paintMode();
+  const ctl = openSheet({ title: 'Your cases', body, viewOnly: true, leftLabel: 'Not now' });
+  go2.addEventListener('click', async () => {
+    go2.disabled = true;
+    ctl.setBusy(true);
+    let list;
+    try {
+      list = [];
+      for (const c of lu.cases) {
+        const pid = lineupMatch(c.card) || await importCard(c.card);
+        list.push({ id: newId(), pid, time: c.time, room: c.room });
+      }
+      let next = list;
+      if (mode === 'add' && have.length) {
+        const key = c => c.pid + '|' + c.time + '|' + roomKey(c.room);
+        const seen = new Set(have.map(key));
+        // In time order; a case without a time stays after the timed ones, in the order it came.
+        next = have.concat(list.filter(c => !seen.has(key(c))))
+          .map((c, i) => [c, i]).sort((a, b) => (a[0].time || '99:99').localeCompare(b[0].time || '99:99') || a[1] - b[1]).map(x => x[0]);
+      }
+      await saveCases(lu.day, next);
+    } catch (e) {
+      go2.disabled = false;
+      ctl.setBusy(false);
+      toast(saveError(), true);
+      return;
+    }
+    ctl.close(false);
+    go({ name: 'cases', day: lu.day });
+    toast(plural(n, 'case') + ' in My cases' + (newCards ? ' · ' + plural(newCards, 'new card') : ''));
+  });
+}
+
+/* ---------- The day's pull list ---------- */
+// Every case's trays, instruments, sutures and meds in one list, with what repeats counted.
+// Ticks are kept for the day, so a pull that gets interrupted picks up where it stopped.
+const DAY_PULL = [
+  ['trays', 'Trays'], ['loaners', 'Loaner trays'], ['implants', 'Implants & reps'], ['instruments', 'Must-have instruments'],
+  ['sutures', 'Sutures'], ['meds', 'Medications on the field'], ['machines', 'Machines & equipment'], ['hold', 'Have in the room (don’t open)'],
+];
+function pullLinesFor(p, field) {
+  if (field === 'implants') {
+    const what = [p.vendor, p.system].filter(Boolean).join(' · ');
+    if (!what && !p.repName) return [];
+    return [[what || 'Implants', p.repName ? 'rep ' + p.repName : '', p.repInRoom === 'required' ? 'rep must be in the room' : ''].filter(Boolean).join(' · ')];
+  }
+  if (field === 'machines') {
+    const out = lines(p.machines);
+    if (p.cArm === 'yes') out.unshift('C-arm');
+    else if (p.cArm === 'hold') out.unshift('C-arm (on call)');
+    if (p.tourniquet) out.push('Tourniquet' + (lab('tourniquet', p.tourniquet) ? ' (' + lab('tourniquet', p.tourniquet).toLowerCase() + ')' : ''));
+    if (p.power) out.push(p.power);
+    return out;
+  }
+  return lines(p[field]);
+}
+// list = [[case, number]] -> [{ field, title, items: [{ text, k, cases: [numbers], often }] }]
+// often: that card's not-used log says it usually goes unused, so pull it but keep it closed.
+function dayPullGroups(list) {
+  const out = [];
+  const hints = new Map(list.map(([c]) => [c.pid, wasteHints(state.procedures.get(c.pid))]));
+  for (const [field, title] of DAY_PULL) {
+    const byKey = new Map();
+    for (const [c, num] of list) {
+      const p = state.procedures.get(c.pid);
+      for (const it of pullLinesFor(p, field)) {
+        const k = field + ':' + norm(it).replace(/\s+/g, ' ').replace(/[.,;:]+$/, '');
+        const x = byKey.get(k) || { text: it, k, cases: [], often: false };
+        if (!x.cases.includes(num)) x.cases.push(num);
+        if (hints.get(c.pid).some(w => w.field === field && norm(w.item) === norm(it))) x.often = true;
+        byKey.set(k, x);
+      }
+    }
+    if (byKey.size) out.push({ field, title, items: [...byKey.values()] });
+  }
+  return out;
+}
+async function saveDayPulls(day, set) {
+  const keep = dayIso(-14);
+  const next = {};
+  for (const [d, l] of Object.entries(state.dayPulls)) if (d >= keep && Array.isArray(l) && l.length) next[d] = l;
+  if (set.size) next[day] = [...set]; else delete next[day];
+  state.dayPulls = next;
+  try { await store.setMeta('dayPulls', next); } catch (e) { /* ticks still work for this visit */ }
+}
+function paintPull() {
+  const inner = $('#main-in');
+  if (!inner) return;
+  if (!state.ready) { put(inner, banners(), skeletonList()); return; }
+  const day = state.view.day || defaultCaseDay();
+  const all = casesOn(day).map((c, i) => [c, i + 1]);
+  const rooms = roomsOf(all.map(x => x[0]));
+  if (state.pullRoom && !rooms.some(r => r[0] === state.pullRoom)) state.pullRoom = '';
+  const room = rooms.length > 1 ? state.pullRoom : '';
+  const list = all.filter(([c]) => !room || roomKey(c.room) === room);
+  const done = new Set(state.dayPulls[day] || []);
+  const groups = dayPullGroups(list);
+  const total = groups.reduce((a, g) => a + g.items.length, 0);
+  const progress = h('span', { class: 'count-pill' });
+  const update = () => {
+    const n = groups.reduce((a, g) => a + g.items.filter(x => done.has(x.k)).length, 0);
+    progress.textContent = n + ' of ' + total + ' pulled';
+    progress.classList.toggle('is-done', total > 0 && n === total);
+  };
+  const repaint = () => { const y = window.scrollY; paintPull(); window.scrollTo(0, y); };
+  put(inner,
+    banners(),
+    h('section', { class: 'page-head' },
+      h('h1', { class: 'page-title' }, 'Pull list'),
+      h('p', { class: 'hero-spec' }, fullDay(day) + ' · ' + plural(list.length, 'case') + (room ? ' · ' + (rooms.find(r => r[0] === room) || [])[1] : ''))),
+    rooms.length > 1 ? roomChips(rooms, k => all.filter(([c]) => !k || roomKey(c.room) === k).length, room, k => { state.pullRoom = k; repaint(); }) : null,
+    !list.length ? h('div', { class: 'empty' },
+      h('p', { class: 'empty-t' }, 'No cases for ' + dayName(day).toLowerCase()),
+      h('p', { class: 'empty-s' }, 'Line up the day in My cases first. The pull list puts all their cards together.'),
+      h('button', { class: 'btn btn-pink', type: 'button', onclick: () => go({ name: 'cases', day }) }, 'My cases')) : [
+      h('section', { class: 'paper' }, h('div', { class: 'part' },
+        h('h2', { class: 'sec-h' }, 'The cases'),
+        h('ol', { class: 'pull-cases' }, list.map(([c, num]) => {
+          const p = state.procedures.get(c.pid);
+          const s = state.surgeons.get(p.surgeonId) || {};
+          return h('li', null, h('button', { type: 'button', class: 'pull-case', onclick: () => openCase(day, num - 1) },
+            h('span', { class: 'case-num', 'aria-hidden': 'true' }, String(num)),
+            h('span', { class: 'row-main' },
+              whenText(c) ? h('span', { class: 'case-when' }, whenText(c)) : null,
+              h('span', { class: 'pull-case-t' }, p.name, h('span', { class: 'hint' }, s.name ? ' · ' + shortName(s.name) : '')))));
+        })))),
+      total ? h('div', { class: 'pull-bar' }, progress,
+        h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { done.clear(); await saveDayPulls(day, done); repaint(); toast('Ticks cleared'); } }, icon('refresh'), 'Start over')) : null,
+      groups.map(g => {
+        const counter = h('span', { class: 'count-pill' });
+        const count = () => { const n = g.items.filter(x => done.has(x.k)).length; counter.textContent = n + '/' + g.items.length; counter.classList.toggle('is-done', n === g.items.length); };
+        count();
+        return h('section', { class: 'paper' }, h('div', { class: 'part' },
+          h('h3', { class: 'sub-h' }, h('span', null, g.title), counter),
+          h('ul', { class: 'pull-list day-pull' }, g.items.map((x, i) => {
+            const cid = 'dp-' + g.field + '-' + i;
+            const box = h('input', { type: 'checkbox', id: cid, class: 'sr-only', checked: done.has(x.k) });
+            box.addEventListener('change', () => { if (box.checked) done.add(x.k); else done.delete(x.k); count(); update(); saveDayPulls(day, done); });
+            const art = g.field === 'instruments' || g.field === 'hold' ? ART.artKey(x.text) : null;
+            const many = x.cases.length > 1;
+            return h('li', null,
+              h('label', { class: 'pull-item', for: cid }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
+                h('span', { class: 'pull-t' }, x.text, h('span', { class: 'pull-for' }, (many ? 'Cases ' : 'Case ') + listJoin(x.cases.map(String)),
+                  x.often ? h('span', { class: 'tag tag-warn' }, 'Often not used: keep it closed') : null))),
+              many ? h('span', { class: 'pull-x', title: 'For ' + x.cases.length + ' cases' }, '×' + x.cases.length) : null,
+              art ? h('button', { class: 'ia-thumb', type: 'button', 'aria-label': 'Picture of ' + x.text, onclick: () => openArtSheet(x.text, art) }, artEl(art, x.text)) : null);
+          }))));
+      }),
+      total ? null : h('p', { class: 'muted' }, 'These cards don’t list any trays, instruments, sutures or meds yet.')],
+    h('p', { class: 'hint case-priv' }, icon('lock'), 'Ticks are saved on this phone for the day.'));
+  update();
+}
+
+/* ---------- Opened, not used ---------- */
+// After a case, tap what was opened and went unused. When something goes unused in 3 of the last 4
+// logged cases, the card suggests keeping it in the room unopened. Saved on this phone only: never
+// shared, printed or listed in changes.
+const WASTE_FIELDS = [['trays', 'Trays'], ['instruments', 'Must-have instruments'], ['sutures', 'Sutures'], ['meds', 'Medications on the field']];
+const WASTE_KEEP = 30, WASTE_LOOK = 4, WASTE_HITS = 3;
+function wasteOf(p) { return Array.isArray(p && p.waste) ? p.waste : []; }
+function wasteOk(p) { return Array.isArray(p && p.wasteOk) ? p.wasteOk : []; }   // [[item, when it was settled]]
+function wasteHints(p) {
+  if (!p) return [];
+  const settled = new Map(wasteOk(p));
+  const out = [];
+  for (const [field] of WASTE_FIELDS) for (const it of lines(p[field])) {
+    const k = norm(it);
+    const since = settled.get(k) || '';
+    // Only cases logged after you last moved or kept this item count.
+    const logs = wasteOf(p).filter(l => String(l.at || '') > since).slice(-WASTE_LOOK);
+    if (logs.length < WASTE_HITS) continue;
+    const n = logs.filter(l => (l.unused || []).some(u => norm(u) === k)).length;
+    if (n >= WASTE_HITS && !out.some(x => norm(x.item) === k)) out.push({ field, item: it, n, of: logs.length });
+  }
+  return out;
+}
+function settleWaste(p, item, at) {
+  const k = norm(item);
+  return wasteOk(p).filter(x => x[0] !== k).concat([[k, at]]).slice(-60);
+}
+async function wasteMove(pid, x) {
+  const cur = state.procedures.get(pid);
+  if (!cur) return;
+  const at = nowIso(), k = norm(x.item);
+  const next = Object.assign({}, cur, {
+    [x.field]: lines(cur[x.field]).filter(l => norm(l) !== k).join('\n'),
+    hold: lines(cur.hold).some(l => norm(l) === k) ? cur.hold : lines(cur.hold).concat([x.item]).join('\n'),
+    wasteOk: settleWaste(cur, x.item, at),
+    updatedAt: at,
+  });
+  HX.record('procedures', cur, next, state.me, at);
+  try { await saveDoc('procedures', pid, next); toast('Moved to Have in the room'); }
+  catch (e) { toast(saveError(), true); }
+}
+async function wasteKeep(pid, x) {
+  const cur = state.procedures.get(pid);
+  if (!cur) return;
+  try { await saveDoc('procedures', pid, Object.assign({}, cur, { wasteOk: settleWaste(cur, x.item, nowIso()) })); toast('It stays as it is'); }
+  catch (e) { toast(saveError(), true); }
+}
+function wasteCallout(pid, p) {
+  if (!canEdit()) return null;
+  const hints = wasteHints(p);
+  if (!hints.length) return null;
+  return h('div', { class: 'callout callout-info waste-tip', role: 'note' }, icon('info'),
+    h('div', { class: 'check-txt' },
+      h('p', null, h('strong', null, 'Often opened, not used. '), 'Keep ' + (hints.length === 1 ? 'it' : 'these') + ' in the room unopened, and open ' + (hints.length === 1 ? 'it' : 'them') + ' only when asked?'),
+      h('ul', { class: 'waste-list' }, hints.map(x => h('li', null,
+        h('span', { class: 'waste-t' }, h('b', null, x.item), h('span', { class: 'hint' }, 'Not used in ' + x.n + ' of the last ' + x.of + ' cases')),
+        h('span', { class: 'waste-acts' },
+          h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => wasteMove(pid, x) }, 'Move to hold'),
+          h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => wasteKeep(pid, x) }, 'Keep it')))))));
+}
+function hasWasteItems(p) { return WASTE_FIELDS.some(([f]) => lines(p[f]).length); }
+function openWasteSheet(pid) {
+  const p = state.procedures.get(pid);
+  if (!p) return;
+  const picked = new Set();
+  const groups = WASTE_FIELDS.map(([f, label]) => [f, label, lines(p[f])]).filter(g => g[2].length);
+  const form = h('div', { class: 'form' },
+    h('p', { class: 'form-for' }, 'What was opened but not used in this ', h('strong', null, p.name), ' case?'),
+    groups.map(([f, label, items]) => h('section', { class: 'group' }, h('h3', { class: 'group-h' }, label),
+      h('ul', { class: 'pull-list' }, items.map((it, i) => {
+        const cid = 'ws-' + f + '-' + i;
+        const box = h('input', { type: 'checkbox', id: cid, class: 'sr-only' });
+        box.addEventListener('change', () => { if (box.checked) picked.add(it); else picked.delete(it); });
+        return h('li', null, h('label', { class: 'pull-item', for: cid }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')), h('span', { class: 'waste-pick-t' }, it)));
+      })))),
+    h('p', { class: 'hint' }, 'Nothing ticked means everything opened was used. After ' + WASTE_HITS + ' cases, the card points out what usually goes unused.'),
+    h('p', { class: 'print-private' }, icon('lock'), 'Saved on this phone only. Never shared or printed.'));
+  const ctl = openSheet({ title: 'Opened, not used', body: form, onSave: save });
+  async function save() {
+    const cur = state.procedures.get(pid);
+    if (!cur) { ctl.close(false); return; }
+    const unused = [...picked];
+    const before = wasteHints(cur).length;
+    const next = Object.assign({}, cur, { waste: wasteOf(cur).concat([{ at: nowIso(), unused }]).slice(-WASTE_KEEP) });
+    ctl.setBusy(true);
+    try { await saveDoc('procedures', pid, next); }
+    catch (e) { ctl.setBusy(false); toast(saveError(), true); return; }
+    ctl.close(false);
+    if (wasteHints(next).length > before) {
+      toast('Logged. Here’s a tip for this card.');
+      requestAnimationFrame(() => { const tip = $('.waste-tip'); if (tip) tip.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+    } else toast(unused.length ? 'Logged ' + plural(unused.length, 'item') + ' not used' : 'Logged: everything was used');
+  }
 }
 
 /* ---------- Instrument pictures ---------- */
@@ -2787,6 +3189,8 @@ function openProcSheet(pid, surgeonId, scrollKey, template) {
     body.createdAt = p.createdAt || nowIso();
     body.updatedAt = nowIso();
     if (p.sample) body.sample = true;
+    if (pid && Array.isArray(p.waste)) body.waste = p.waste;
+    if (pid && Array.isArray(p.wasteOk)) body.wasteOk = p.wasteOk;
     HX.record('procedures', pid ? p : null, body, state.me, body.updatedAt);
     const id = pid || newId();
     ctl.setBusy(true);
@@ -3172,7 +3576,7 @@ function openMenu() {
           week ? h('span', { class: 'menu-badge', 'aria-label': plural(week, 'change') + ' this week' }, String(week)) : null),
         item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
         item('layers', 'Hospital surgeon lists', 'Add the surgeons you work with', () => openSurgeonList()),
-        item('qr', 'Add a shared card', 'From a link another nurse sent you', () => openPasteSheet()),
+        item('qr', 'Add from a link', 'A card or cases another nurse sent you', () => openPasteSheet()),
         item('scissors', 'Instrument pictures', 'What each instrument looks like', () => openArtGuide())),
       hosp.length ? h('div', { class: 'menu-group' },
         h('h2', { class: 'menu-h' }, 'Your hospitals'),
@@ -3275,7 +3679,7 @@ function start() {
     printAuto = true;
   });
   window.addEventListener('afterprint', () => { if (printAuto) { printAuto = false; clearPrintRoot(); } });
-  // Opened from a shared card link: show home, then offer to add the card once the cards are loaded.
+  // Opened from a shared link (a card, or a day's cases): show home, then open it once the cards are loaded.
   const shared = SH.codeFrom(location.hash);
   if (shared) pendingShare = shared;
   history.replaceState({ depth: 0 }, '', shared ? location.pathname + location.search : location.href);
@@ -3284,7 +3688,7 @@ function start() {
     if (!code) return;
     history.replaceState({ depth: 0 }, '', location.pathname + location.search);
     show({ name: 'home' }, 0);
-    if (state.ready) openImportSheet(code); else pendingShare = code;
+    if (state.ready) openShared(code); else pendingShare = code;
   });
   state.view = parseRoute();
   mount();

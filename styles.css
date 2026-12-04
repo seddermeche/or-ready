@@ -729,6 +729,40 @@ textarea.input { resize: vertical; min-height: 84px; }
 .ci-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--stop-soft); font-weight: 700; }
 .ci-confirm span { flex: 1 1 140px; }
 
+/* Send to my team, and the cases someone sent you */
+.case-actions { display: grid; gap: 8px; margin-top: 10px; }
+.send-rooms:empty, .send-name:empty { display: none; }
+.send-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
+.send-list li { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.send-list li:first-child { border-top: 0; }
+.send-list b { font-family: var(--font-display); font-weight: 700; font-stretch: 104%; font-size: 17px; line-height: 1.2; }
+.lu-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lu-mode:empty { display: none; }
+.lu-mode { display: flex; flex-direction: column; gap: 8px; }
+
+/* The day's pull list */
+.pull-cases { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.pull-cases li + li { border-top: 1px solid var(--line); }
+.pull-case { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.pull-case .case-num { width: 28px; height: 28px; font-size: 14px; }
+.pull-case-t { font-weight: 700; overflow-wrap: anywhere; }
+.pull-case-t .hint { font-weight: 400; }
+.pull-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pull-bar .count-pill { font-size: 14px; padding: 4px 12px; }
+.day-pull li { display: flex; align-items: center; gap: 10px; }
+.day-pull .pull-item { flex: 1; min-width: 0; }
+.pull-t .pull-for { display: block; margin-top: 2px; color: var(--ink-3); font-size: 13px; font-weight: 400; }
+.pull-for .tag { display: inline-block; margin: 2px 0 0 8px; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.tag-warn { background: var(--warn-soft); color: var(--warn); }
+.pull-x { flex: none; min-width: 34px; padding: 3px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Opened, not used */
+.waste-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; align-self: stretch; }
+.waste-list li { display: flex; flex-direction: column; gap: 6px; }
+.waste-t { display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+.waste-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.waste-pick-t { overflow-wrap: anywhere; padding-top: 1px; }
+
 @media (prefers-reduced-motion: reduce) {
   .enter, .sheet { animation: none; }
   .bar, .bar-title, .fold-h .ic, .menu, .menu-scrim { transition: none; }
