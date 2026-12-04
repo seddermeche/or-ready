@@ -9,7 +9,7 @@ import * as P from './print.js';
 import * as HL from './hospitals.js';
 import * as HX from './history.js';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -733,7 +733,8 @@ function paintSurgeon() {
     h('section', { class: 'paper' },
       roomPart(s, edit),
       stylePart(s, edit),
-      part(h('span', { class: 'lab' }, icon('lock'), 'Private tips'), s.tips ? h('p', { class: 'tips' }, s.tips) : addLine('Add tips only you will see', edit('tips')))),
+      part(h('span', { class: 'lab' }, icon('lock'), 'Private tips'), s.tips ? h('p', { class: 'tips' }, s.tips) : addLine('Add tips only you will see', edit('tips'))),
+      smallTalkPart(s, edit)),
     checkinSection(id, s),
     procsSection(id),
     historySection(sourcesForSurgeon(id), 'Changes · ' + shortName(s.name)));
@@ -759,6 +760,15 @@ function factsGrid(s) {
 function roomPart(s, edit) {
   const rows = [['Temperature', s.roomTemp], ['Lighting', s.lighting], ['Music', s.music]].filter(r => r[1]);
   return part('Room', rows.length ? dl(rows) : addLine('Add temperature, lighting and music', edit('room')));
+}
+// Hobbies, favorite food, pets and their names: something friendly to chat about. Private, never printed.
+const HOBBY_CHIPS = ['Golf', 'Running', 'Gym', 'Cycling', 'Fishing', 'Cooking', 'Travel', 'Sports fan', 'Music', 'Reading', 'Family time'];
+const FOOD_CHIPS = ['Hot coffee', 'Iced coffee', 'Tea', 'Pizza', 'Sushi', 'Bagels', 'Donuts', 'Chocolate', 'Healthy snacks'];
+const PET_CHIPS = ['Dog', 'Cat', 'Bird', 'Loves animals', 'No pets'];
+function smallTalkPart(s, edit) {
+  const rows = [['Hobbies', s.hobbies], ['Favorite food', s.food], ['Pets', s.pets], ['Pet’s name', s.petName]].filter(r => r[1]);
+  return part(h('span', { class: 'lab' }, icon('lock'), 'Small talk'),
+    rows.length ? dl(rows) : addLine('Add hobbies, favorite food and pets', edit('smalltalk')));
 }
 function stylePart(s, edit) {
   const rows = [];
@@ -1434,6 +1444,16 @@ function warnNote(input, kind, o) {
   el.update();
   return el;
 }
+// Where a chip's words appear in a field as whole words ("Tea" isn't in "Steak"), or -1.
+function findWord(text, word) {
+  const t = String(text || '').toLowerCase(), w = String(word || '').toLowerCase();
+  if (!w) return -1;
+  for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) {
+    const before = i ? t[i - 1] : '', after = t[i + w.length] || '';
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return i;
+  }
+  return -1;
+}
 // A row of tap-to-add suggestions under a field. Tapping again removes it.
 // On a procedure card it only shows items that fit the kind of surgery; Show all lists everything.
 function quickAdd(target, options, mode, o) {
@@ -1446,7 +1466,7 @@ function quickAdd(target, options, mode, o) {
     const v = target.value;
     if (mode === 'lines') return lines(v).some(l => norm(l) === norm(opt));
     if (mode === 'set') return norm(v) === norm(opt);
-    return norm(v).includes(norm(opt));
+    return findWord(v, opt) >= 0;
   };
   function toggle(opt) {
     let v = target.value;
@@ -1458,7 +1478,7 @@ function quickAdd(target, options, mode, o) {
     } else if (mode === 'set') {
       v = has(opt) ? '' : opt;
     } else if (has(opt)) {
-      const at = v.toLowerCase().indexOf(opt.toLowerCase());
+      const at = findWord(v, opt);
       if (at >= 0) v = v.slice(0, at) + v.slice(at + opt.length);
       v = v.replace(/\s*,\s*(,\s*)+/g, ', ').replace(/^[\s,]+|[\s,]+$/g, '');
     } else {
@@ -1739,7 +1759,7 @@ function homeHospitalFor(x) {
 }
 async function addFromDirectory(x, hospitalId) {
   const hx = HL.hospitalById(hospitalId) || homeHospitalFor(x);
-  const blank = { hand: '', side: '', pace: '', comms: '', gloveSize: '', gloveNotes: '', gown: '', roomTemp: '', lighting: '', music: '', temper: '', quizzes: '', learners: '', anticipate: '', timeout: '', tips: '' };
+  const blank = { hand: '', side: '', pace: '', comms: '', gloveSize: '', gloveNotes: '', gown: '', roomTemp: '', lighting: '', music: '', temper: '', quizzes: '', learners: '', anticipate: '', timeout: '', tips: '', hobbies: '', food: '', pets: '', petName: '' };
   const sid = newId();
   const at = nowIso();
   await saveDoc('surgeons', sid, Object.assign(blank, {
@@ -1901,7 +1921,13 @@ function openSurgeonSheet(id, prefillName, scrollKey) {
       seg('anticipate', 'Wants the next step before asking', OPTS.anticipate, s.anticipate),
       seg('timeout', 'Time-out', OPTS.timeout, s.timeout)),
     group('grp-tips', 'Private tips',
-      textArea('sf-tips', 'tips', 'Tips', s.tips, { rows: 4, private: true, placeholder: 'e.g. Have the clip applier loaded before she asks', hint: 'Keep it professional. Write it as if the surgeon could read it.' })));
+      textArea('sf-tips', 'tips', 'Tips', s.tips, { rows: 4, private: true, placeholder: 'e.g. Have the clip applier loaded before she asks', hint: 'Keep it professional. Write it as if the surgeon could read it.' })),
+    group('grp-smalltalk', 'Small talk',
+      textField('sf-hobbies', 'hobbies', 'Hobbies', s.hobbies, { private: true, placeholder: 'e.g. Golf, Yankees fan', quick: HOBBY_CHIPS }),
+      textField('sf-food', 'food', 'Favorite food & coffee', s.food, { private: true, placeholder: 'e.g. Sushi, iced coffee with oat milk', quick: FOOD_CHIPS }),
+      textField('sf-pets', 'pets', 'Pets', s.pets, { private: true, placeholder: 'e.g. Dog, loves animals', quick: PET_CHIPS }),
+      textField('sf-petname', 'petName', 'Pet’s name', s.petName, { private: true, placeholder: 'e.g. Max', cap: 'words', max: 80 }),
+      h('p', { class: 'hint' }, 'Something friendly to chat about between cases, or to know what to bring for the team. Only you see this, and it never prints.')));
   radioToggle(form);
   let ctl;
   if (id) {
@@ -1922,7 +1948,7 @@ function openSurgeonSheet(id, prefillName, scrollKey) {
       roomTemp: g('roomTemp'), lighting: g('lighting'), music: g('music'),
       temper: g('temper'),
       quizzes: g('quizzes'), learners: g('learners'), anticipate: g('anticipate'), timeout: g('timeout'),
-      tips: g('tips'),
+      tips: g('tips'), hobbies: g('hobbies'), food: g('food'), pets: g('pets'), petName: g('petName'),
     });
     if (!requireField(form, 'sf-name', !!body.name)) return;
     body.createdAt = s.createdAt || nowIso();
@@ -2247,7 +2273,7 @@ async function addSamples() {
     await saveDoc('surgeons', gen, {
       name: 'Dr. Maya Sample', specialty: 'General Surgery', hospital: 'Sample Hospital',
       hand: 'right', side: 'left', pace: 'fast', comms: 'both',
-      gloveSize: '7', gloveNotes: 'Biogel PI, double gloves (7½ under)', gown: 'Large, reinforced',
+      gloveSize: '7', gloveNotes: 'Biogel PI, double gloves (7½ under)', gown: 'Large, reinforced', hobbies: 'Running, cooking', food: 'Sushi, iced coffee', pets: 'Dog, loves animals', petName: 'Biscuit',
       roomTemp: '64°F, likes it cold', lighting: 'Room lights dimmed for the lap portion', music: 'Soft jazz, low volume',
       temper: 'calm', quizzes: 'sometimes', learners: 'likes', anticipate: 'yes', timeout: 'always',
       tips: 'Have the clip applier loaded before she asks.\nKeep the room quiet during the critical view of safety.',
@@ -2426,7 +2452,7 @@ function openPrintSheet(pid) {
       h('p', null, shareFirst
         ? 'Tap Print, then tap Print again in the menu that opens. You can also save the PDF to Files or send it by email.'
         : 'Prints on regular letter-size paper. Save as PDF makes a file you can email, text or print later.'),
-      h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips, case check-ins and time-out rating.'),
+      h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips, small talk (hobbies, food, pets), case check-ins and time-out rating.'),
       h('div', { class: 'print-actions' }, printBtn, pdfBtn),
       again, status),
     h('section', { class: 'group' },
@@ -2479,7 +2505,7 @@ function openSettings(focusKey) {
       restoreInput, restoreConfirm),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Privacy'),
-      h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips and case check-ins stay on this phone.')),
+      h('p', null, 'OR Ready never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips, small talk (hobbies, food, pets) and case check-ins stay on this phone.')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Works without signal'),
       h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so OR Ready works in the OR even with no signal. Changes you make offline are saved right away.')),
