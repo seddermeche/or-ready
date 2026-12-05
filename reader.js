@@ -115,39 +115,50 @@ const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().sl
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 
 /* ---------- The photo ---------- */
+const SEND_AS_IS = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+function base64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => rej(Object.assign(new Error('photo'), { code: 'photo', detail: 'read' }));
+    r.readAsDataURL(blob);
+  });
+}
 // Shrinks a photo to about 1.15 megapixels (what the model reads best) as a JPEG, so it uploads
-// quickly on hospital Wi-Fi. Returns base64 without the data: prefix.
+// quickly on hospital Wi-Fi. Opens it the same way setup photos are opened, which works on
+// iPhones; if the phone still can't shrink it, the photo goes as it is when Claude can read that
+// kind. Returns { data: base64, type }.
 export async function shrink(file) {
-  const url = URL.createObjectURL(file);
+  let src = null, url = null, why = '';
   try {
-    const img = new Image();
-    img.decoding = 'async';
-    img.src = url;
-    await img.decode();
-    const w0 = img.naturalWidth, h0 = img.naturalHeight;
-    if (!w0 || !h0) throw Object.assign(new Error('photo'), { code: 'photo' });
-    const scale = Math.min(1, 1568 / Math.max(w0, h0), Math.sqrt(1150000 / (w0 * h0)));
-    const w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+    if (window.createImageBitmap) {
+      try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { src = null; }
+    }
+    if (!src) {
+      url = URL.createObjectURL(file);
+      src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('open')); im.src = url; });
+    }
+    const w0 = src.naturalWidth || src.width, h0 = src.naturalHeight || src.height;
+    if (!w0 || !h0) throw new Error('size');
+    const k = Math.min(1, 1568 / Math.max(w0, h0), Math.sqrt(1150000 / (w0 * h0)));
     const c = document.createElement('canvas');
-    c.width = w; c.height = h;
+    c.width = Math.max(1, Math.round(w0 * k));
+    c.height = Math.max(1, Math.round(h0 * k));
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
-    if (!blob) throw Object.assign(new Error('photo'), { code: 'photo' });
-    const data = await new Promise((res, rej) => {
-      const r = new FileReader();
-      r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, ''));
-      r.onerror = () => rej(Object.assign(new Error('photo'), { code: 'photo' }));
-      r.readAsDataURL(blob);
-    });
-    return data;
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob || !blob.size) throw new Error('jpeg');
+    return { data: await base64(blob), type: 'image/jpeg' };
   } catch (e) {
-    throw e && e.code ? e : Object.assign(new Error('photo'), { code: 'photo' });
+    why = (e && e.message) || 'shrink';
   } finally {
-    URL.revokeObjectURL(url);
+    if (src && typeof src.close === 'function') src.close();
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
+  if (SEND_AS_IS.has(file.type) && file.size <= 3700000) return { data: await base64(file), type: file.type };
+  throw Object.assign(new Error('photo'), { code: 'photo', detail: why + ', ' + (file.type || 'no type') + ', ' + Math.round(file.size / 1024) + ' KB' });
 }
 
 /* ---------- The nurse's cards, so notes land on the right one ---------- */
@@ -170,7 +181,7 @@ export function cardList(surgeons, procs) {
 }
 
 /* ---------- Asking Claude ---------- */
-function fail(code) { return Object.assign(new Error(code), { code }); }
+function fail(code, detail) { return Object.assign(new Error(code), { code, detail: detail || '' }); }
 function whyFailed(status, data) {
   const type = data && data.error && data.error.type;
   const msg = String((data && data.error && data.error.message) || '');
@@ -181,7 +192,7 @@ function whyFailed(status, data) {
   if (status === 400 && /image/i.test(msg)) return 'photo';
   return 'other';
 }
-// images: base64 JPEGs. cards: the text from cardList. Resolves with what Claude filed.
+// images: [{ data: base64, type }] from shrink. cards: the text from cardList. Resolves with what Claude filed.
 export async function read({ key, images, cards, signal }) {
   const fields = Object.entries(SPOTS).map(([f, s]) => '- ' + f + ' (' + (s.doc === 'surgeons' ? 'surgeon' : 'card') + '): ' + s.say).join('\n');
   const text = 'Fields you can file to:\n' + fields + '\n\nThe nurse\'s surgeons and cards:\n' + (cards || 'None yet.') + '\n\nRead the photo' + (images.length > 1 ? 's (pages of the same notes)' : '') + ' and call file_notes.';
@@ -201,19 +212,19 @@ export async function read({ key, images, cards, signal }) {
         system: SYSTEM,
         tools: [TOOL],
         tool_choice: { type: 'tool', name: TOOL.name },
-        messages: [{ role: 'user', content: images.map(data => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })).concat([{ type: 'text', text }]) }],
+        messages: [{ role: 'user', content: images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat([{ type: 'text', text }]) }],
       }),
       signal,
     });
   } catch (e) {
     if (signal && signal.aborted) throw fail('stopped');
-    throw fail(navigator.onLine === false ? 'offline' : 'network');
+    throw fail(navigator.onLine === false ? 'offline' : 'network', clip((e && (e.name + ': ' + e.message)) || 'fetch', 80));
   }
   let data = null;
   try { data = await res.json(); } catch (e) { /* no body */ }
-  if (!res.ok) throw fail(whyFailed(res.status, data));
+  if (!res.ok) throw fail(whyFailed(res.status, data), res.status + ' ' + clip((data && data.error && data.error.type) || '', 40));
   const use = (data && Array.isArray(data.content) ? data.content : []).find(b => b && b.type === 'tool_use' && b.name === TOOL.name);
-  if (!use || !use.input || typeof use.input !== 'object') throw fail('other');
+  if (!use || !use.input || typeof use.input !== 'object') throw fail('other', 'no answer, ' + clip(data && data.stop_reason, 30));
   return use.input;
 }
 

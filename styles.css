@@ -809,3 +809,5 @@ html.locked { overscroll-behavior: none; }
 .rd .chg-l .ic { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
 .vc-item.is-off { opacity: .5; cursor: default; }
 .rd-unsure { margin: 0; padding-left: 20px; color: var(--ink-2); }
+.rd-code { margin-top: -6px; color: var(--ink-3); font-size: 13px; overflow-wrap: anywhere; }
+label.btn { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }

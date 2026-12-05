@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.17.1';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1463,7 +1463,9 @@ function keyForm(onSaved) {
     onSaved();
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
-  return h('div', { class: 'rd-key' }, input, err, h('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'read-key-save', onclick: save }, icon('lock'), 'Save the key on this phone'));
+  return h('div', { class: 'rd-key' },
+    h('p', { class: 'hint' }, 'Get a key at ', h('a', { href: 'https://platform.claude.com/settings/keys', target: '_blank', rel: 'noopener' }, 'platform.claude.com'), ': sign in, then Settings → API keys → Create key. Add a little credit to the account. The key starts with sk-ant-.'),
+    input, err, h('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'read-key-save', onclick: save }, icon('lock'), 'Save the key on this phone'));
 }
 function notesSettings() {
   const box = h('div', { class: 'rd-key' });
@@ -1513,6 +1515,7 @@ function openNotesSheet() {
   let ctl = null, ctrl = null, stopWhy = '', closed = false;
   let phase = state.readKey ? 'start' : 'key';
   let note = '';          // why the last try didn't work
+  let code = '';          // the short code behind it, so a problem can be reported
   let stop = '';          // 'patient', 'unreadable' or 'nothing'
   let groups = [], unsure = [], shots = [];
   const off = new Set();  // rows the nurse unticked
@@ -1525,6 +1528,14 @@ function openNotesSheet() {
   });
   const body = h('div', { class: 'form rd' });
   const pick = () => picker.click();
+  // The photo buttons are labels for the file input: tapping one opens the camera or photos the
+  // phone's own way, the most reliable on iPhones.
+  const photoBtn = (cls, text, id) => {
+    const l = h('label', { class: cls, for: 'read-file', role: 'button', tabindex: '0', id }, icon('camera'), text);
+    l.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    return l;
+  };
+  const noteBox = () => note ? [callout('stop', null, note), code ? h('p', { class: 'hint rd-code' }, 'Code: ' + code) : null] : null;
   const dropShots = () => { shots.forEach(u => URL.revokeObjectURL(u)); shots = []; };
   const sOk = g => !!g.sel.s && g.sel.s !== 'skip';
   const usable = (g, c) => sOk(g) && (c.doc === 'surgeons' || (!!g.sel.p && g.sel.p !== 'skip'));
@@ -1534,15 +1545,15 @@ function openNotesSheet() {
     if (saveBtn) { saveBtn.style.visibility = phase === 'review' ? '' : 'hidden'; saveBtn.disabled = phase !== 'review'; }
     if (phase === 'key') put(body,
       h('p', { class: 'form-for' }, 'Snap your notes and each detail goes on the right surgeon’s card.'),
-      note ? callout('stop', null, note) : null,
+      noteBox(),
       h('section', { class: 'group' },
         h('h3', { class: 'group-h' }, 'One-time setup'),
         h('p', null, 'Claude, an AI from Anthropic, reads the handwriting. Paste a Claude API key once. It stays on this phone and is never in backups or links.'),
-        keyForm(() => { note = ''; phase = 'start'; paint(); })));
+        keyForm(() => { note = ''; code = ''; phase = 'start'; paint(); })));
     else if (phase === 'start') put(body,
       h('p', { class: 'form-for' }, 'Snap a page of your notes. Each detail goes on the right surgeon’s card.'),
-      note ? callout('stop', null, note) : null,
-      h('button', { class: 'btn btn-pink btn-block rd-go', type: 'button', id: 'read-go', onclick: pick }, icon('camera'), 'Take a photo of your notes'),
+      noteBox(),
+      photoBtn('btn btn-pink btn-block rd-go', 'Take a photo of your notes', 'read-go'),
       callout('warn', 'No patient, no photo.', 'Only your own notes about surgeons. No patient names, stickers or paperwork.'),
       h('p', { class: 'hint' }, 'Claude reads it and you check it. Nothing changes until you tap Save, and the photo isn’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
       picker);
@@ -1555,13 +1566,13 @@ function openNotesSheet() {
         : stop === 'unreadable' ? callout('warn', 'Couldn’t read that.', 'Try again closer, with the page flat and in good light. One page at a time works best.')
         : callout('info', 'No surgeon details found.', 'Nothing in these notes looked like gloves, sutures, setup or other card details.'),
       unsure.length ? unsurePart() : null,
-      h('button', { class: 'btn btn-pink btn-block rd-go', type: 'button', onclick: pick }, icon('camera'), 'Try another photo'),
+      photoBtn('btn btn-pink btn-block rd-go', 'Try another photo'),
       picker);
     else put(body,
       h('p', { class: 'form-for' }, 'Here’s what I read. Check where each part goes, untick anything I got wrong, then tap Save.'),
       groups.map(groupPart),
       unsure.length ? unsurePart() : null,
-      h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: pick }, icon('camera'), 'Read a different photo instead'),
+      photoBtn('btn btn-quiet btn-block', 'Read a different photo instead'),
       picker);
   }
   function unsurePart() {
@@ -1642,10 +1653,10 @@ function openNotesSheet() {
   async function read(files) {
     if (!state.readKey) { phase = 'key'; paint(); return; }
     files = files.filter(f => !f.type || /^image\//.test(f.type)).slice(0, R.MAX_PHOTOS);
-    if (!files.length) { note = READ_ERRORS.photo; phase = 'start'; paint(); return; }
+    if (!files.length) { note = READ_ERRORS.photo; code = 'not a photo'; phase = 'start'; paint(); return; }
     dropShots();
     shots = files.map(f => URL.createObjectURL(f));
-    phase = 'reading'; note = ''; stopWhy = '';
+    phase = 'reading'; note = ''; code = ''; stopWhy = '';
     paint();
     ctrl = new AbortController();
     const timer = setTimeout(() => { stopWhy = 'slow'; if (ctrl) ctrl.abort(); }, 90000);
@@ -1662,10 +1673,11 @@ function openNotesSheet() {
       else if (!got.groups.length) { phase = 'stop'; stop = got.unreadable ? 'unreadable' : 'nothing'; groups = []; }
       else { groups = got.groups.map(prepGroup); phase = 'review'; if (ctl) ctl.markDirty(); }
     } catch (e) {
-      const code = stopWhy || (e && e.code) || 'other';
-      if (code === 'stopped') { phase = 'start'; note = ''; }
-      else if (code === 'key') { phase = 'key'; note = READ_ERRORS.key; }
-      else { phase = 'start'; note = READ_ERRORS[code] || READ_ERRORS.other; }
+      const why = stopWhy || (e && e.code) || 'other';
+      code = why === 'stopped' ? '' : [why, e && e.detail].filter(Boolean).join(': ');
+      if (why === 'stopped') { phase = 'start'; note = ''; }
+      else if (why === 'key') { phase = 'key'; note = READ_ERRORS.key; }
+      else { phase = 'start'; note = READ_ERRORS[why] || READ_ERRORS.other; }
     } finally {
       clearTimeout(timer);
       ctrl = null;
