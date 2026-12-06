@@ -1,4 +1,4 @@
-// OR Ready storage: everything is saved on this phone in IndexedDB.
+// Mise OR storage: everything is saved on this phone in IndexedDB.
 // Stores: surgeons, procedures, photos (image bytes), meta (small settings).
 
 const DB_NAME = 'or-ready';
@@ -100,7 +100,7 @@ function fromBase64(text) {
 export async function exportBackup() {
   const [surgeons, procedures, photos, hospitalNotes] = await Promise.all([getAll('surgeons'), getAll('procedures'), getAll('photos'), getMeta('hospitalNotes', {})]);
   return {
-    app: 'OR Ready',
+    app: 'OR Ready',   // the backup format's name: kept from before the app was renamed Mise OR
     format: 1,
     exportedAt: new Date().toISOString(),
     surgeons,

@@ -1,4 +1,4 @@
-// OR Ready change history: what changed on a card, when, and who changed it.
+// Mise OR change history: what changed on a card, when, and who changed it.
 // Every saved edit adds an entry to the card's own `history` list, so backups carry it.
 // Private things (temper face, private tips) are never recorded.
 

@@ -1,4 +1,4 @@
-// OR Ready voice updates: turns what a nurse says after a case into changes on the card.
+// Mise OR voice updates: turns what a nurse says after a case into changes on the card.
 // "Gloves seven and a half, 3-0 Vicryl on an SH, room cold, uses LigaSure instead of Harmonic"
 // becomes: glove size 7½, add 3-0 Vicryl SH to the sutures, room "Likes it cold", add LigaSure,
 // remove Harmonic. Nothing is saved until the nurse checks the list and taps Save.

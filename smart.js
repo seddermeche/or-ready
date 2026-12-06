@@ -1,4 +1,4 @@
-// OR Ready smart suggestions: works out what kind of surgery a card is,
+// Mise OR smart suggestions: works out what kind of surgery a card is,
 // which built-in items fit it, and which items look out of place.
 // Pure functions only, so they can be tested without a browser.
 

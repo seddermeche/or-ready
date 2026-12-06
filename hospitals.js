@@ -1,4 +1,4 @@
-// OR Ready hospital list: New Jersey and New York hospitals where surgery is done.
+// Mise OR hospital list: New Jersey and New York hospitals where surgery is done.
 // Sources: Medicare's hospital list (CMS Care Compare) for New Jersey and the NY State
 // Department of Health facility list (health.data.ny.gov), checked December 2026,
 // plus VA medical centers. Rehab, psychiatric and long-term-care hospitals are left out.
@@ -329,7 +329,7 @@ const FLAGSHIP = new Set([
   'ny-mount-sinai', 'ny-nyp-columbia', 'ny-nyp-weill-cornell', 'ny-nyu-tisch', 'ny-montefiore-moses', 'ny-bellevue', 'ny-north-shore', 'ny-lij',
   'ny-westchester-medical-center', 'ny-stony-brook', 'ny-albany-med', 'ny-strong', 'ny-upstate', 'ny-buffalo-general',
 ]);
-// Most people using OR Ready work in New Jersey, New York City, Long Island or near the city.
+// Most people using Mise OR work in New Jersey, New York City, Long Island or near the city.
 const NEAR_CITY = /(Manhattan|Bronx|Brooklyn|Queens|Staten Island|Long Island)$|^(Valhalla|White Plains|Mount Vernon|New Rochelle|Bronxville|Cortlandt Manor|Mount Kisco|Sleepy Hollow|Yonkers|Dobbs Ferry|Nyack|Suffern), NY$/;
 
 export const HOSPITALS = ROWS.map(([id, name, area, system, aka]) => {

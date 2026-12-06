@@ -1,4 +1,4 @@
-// OR Ready sharing: a procedure card and its surgeon's clinical preferences packed into a link,
+// Mise OR sharing: a procedure card and its surgeon's clinical preferences packed into a link,
 // shown as a QR code or sent as a text. A day's cases ("Send to my team") go the same way: each case's
 // time, room and card. So do a hospital's notes for per diem nurses. There's no server: everything
 // rides inside the link.
