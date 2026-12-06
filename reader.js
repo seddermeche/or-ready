@@ -8,7 +8,7 @@ import { APPROACHES } from './catalog.js';
 export const MODEL = 'claude-sonnet-5-5';
 const BACKUP_MODEL = 'claude-opus-5-5';   // used only if the account doesn't find MODEL
 const API = 'https://api.anthropic.com/v1/messages';
-export const MAX_PHOTOS = 4;
+export const MAX_PHOTOS = 6;   // several cards for one surgery fit in one reading
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
 
 // Where a detail can go. doc: the surgeon, or one procedure card.
@@ -67,6 +67,11 @@ What to file
 - op "set" replaces a single value, "add" adds an item to a list or a line to a note, and "remove" is only for something the notes say the surgeon stopped using.
 - Tips are private and stay professional: how to work well with the surgeon. Never file gossip or insults.
 - If part of the notes can't be read or doesn't fit any field, put a short version in unsure instead of guessing.
+
+Several pages or cards at once
+- The photos can be pages of one set of notes, or several preference cards for the same surgeon and procedure (from coworkers, other hospitals or other dates). Merge them into one group per surgeon and procedure, with each item once, even when the cards word it differently ("Vicryl 3-0 on SH" and "3-0 Vicryl SH" are the same suture).
+- Keep what the nurse and scrub need to set up and run the room: gloves and gown, positioning, prep, trays and instruments, sutures, medications on the field, machines and settings, implants, dressings, specimen and count notes. Leave out draping steps, step-by-step surgical technique, and supplies every case uses anyway, unless the surgeon wants something different from usual.
+- When the cards disagree on a single value (like glove size, prep or positioning), file what most of them say, or the newest one if dates are shown, and put the other version in unsure, like "One card says Betadine prep, the others ChloraPrep".
 
 Matching
 - The nurse's surgeons and cards are listed with refs like S3 and P12. When a note is about one of them, give its ref, even when the notes abbreviate or misspell it (for example "lap chole" for Laparoscopic cholecystectomy). Use a ref only when you're sure; otherwise leave it empty.
@@ -196,7 +201,7 @@ function whyFailed(status, data) {
 // images: [{ data: base64, type }] from shrink. cards: the text from cardList. Resolves with what Claude filed.
 export async function read({ key, images, cards, signal }) {
   const fields = Object.entries(SPOTS).map(([f, s]) => '- ' + f + ' (' + (s.doc === 'surgeons' ? 'surgeon' : 'card') + '): ' + s.say).join('\n');
-  const text = 'Fields you can file to:\n' + fields + '\n\nThe nurse\'s surgeons and cards:\n' + (cards || 'None yet.') + '\n\nRead the photo' + (images.length > 1 ? 's (pages of the same notes)' : '') + ' and call file_notes.';
+  const text = 'Fields you can file to:\n' + fields + '\n\nThe nurse\'s surgeons and cards:\n' + (cards || 'None yet.') + '\n\nRead the photo' + (images.length > 1 ? 's (' + images.length + ' pages or cards; merge what they say about the same surgeon and procedure)' : '') + ' and call file_notes.';
   const content = images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat([{ type: 'text', text }]);
   for (const model of [MODEL, BACKUP_MODEL]) {
     let res;

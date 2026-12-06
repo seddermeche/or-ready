@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.25.6';
+const APP_VERSION = '1.26.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1489,7 +1489,7 @@ const READ_ERRORS = {
   key: 'That key didn’t work. Paste it again.',
   credit: 'The account for this key is out of credit. Add credit, then try again.',
   busy: 'Reading is busy right now. Try again in a minute.',
-  'too-big': 'That was too much at once. Try one page at a time.',
+  'too-big': 'That was too much at once. Try fewer pages.',
   photo: 'That photo couldn’t be opened. Take it again, or try a screenshot.',
   offline: 'Reading needs signal. Try again when you’re connected.',
   network: 'Couldn’t connect. Check your signal and try again.',
@@ -1596,14 +1596,14 @@ function openNotesSheet() {
   let code = '';          // the short code behind it, so a problem can be reported
   let cut = false;        // the answer was too long and got cut off: some of the notes may be missing
   let stop = '';          // 'patient', 'unreadable' or 'nothing'
-  let groups = [], unsure = [], shots = [];
+  let groups = [], unsure = [], pages = [];   // pages: [{ file, url }], the photos waiting to be read
   const off = new Set();  // rows the nurse unticked
   const keyOf = c => c.doc + '|' + c.field + '|' + c.op + '|' + norm(c.value);
   const picker = hushInput(h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', id: 'read-file' }));
   picker.addEventListener('change', () => {
     const files = [...(picker.files || [])];
     picker.value = '';
-    if (files.length) read(files);
+    if (files.length) addPages(files);
   });
   const body = h('div', { class: 'form rd' });
   const pick = () => picker.click();
@@ -1615,7 +1615,25 @@ function openNotesSheet() {
     return l;
   };
   const noteBox = () => note ? [callout('stop', null, note), code ? h('p', { class: 'hint rd-code' }, 'Code: ' + code) : null] : null;
-  const dropShots = () => { shots.forEach(u => URL.revokeObjectURL(u)); shots = []; };
+  const dropPages = () => { pages.forEach(pg => URL.revokeObjectURL(pg.url)); pages = []; };
+  // Photos wait here until she taps Read, so she can take a page, then the next, then the next.
+  function addPages(files) {
+    if (phase !== 'pages') dropPages();   // a photo after a reading starts a new set
+    const imgs = files.filter(f => !f.type || /^image\//.test(f.type));
+    if (!imgs.length) { note = READ_ERRORS.photo; code = 'not a photo'; phase = pages.length ? 'pages' : 'start'; paint(); return; }
+    const room = R.MAX_PHOTOS - pages.length;
+    for (const f of imgs.slice(0, room)) pages.push({ file: f, url: URL.createObjectURL(f) });
+    if (imgs.length > room) toast('Up to ' + R.MAX_PHOTOS + ' pages at a time. Read these, then do the rest.');
+    note = ''; code = ''; phase = 'pages';
+    paint();
+  }
+  function removePage(i) {
+    const [pg] = pages.splice(i, 1);
+    if (pg) URL.revokeObjectURL(pg.url);
+    if (!pages.length) phase = 'start';
+    note = ''; code = '';
+    paint();
+  }
   const sOk = g => !!g.sel.s && g.sel.s !== 'skip';
   const usable = (g, c) => sOk(g) && (c.doc === 'surgeons' || (!!g.sel.p && g.sel.p !== 'skip'));
   // A new surgeon or card takes the name the notes give, which she can type or fix herself.
@@ -1630,7 +1648,7 @@ function openNotesSheet() {
     const saveBtn = $('#sheet-save');   // kept in place so the title stays centered
     if (saveBtn) { saveBtn.style.visibility = phase === 'review' ? '' : 'hidden'; saveBtn.disabled = phase !== 'review'; }
     if (phase === 'consent') put(body, consentPart(
-      async () => { await setAiConsent(true); phase = state.readKey ? 'start' : 'key'; paint(); },
+      async () => { await setAiConsent(true); phase = !state.readKey ? 'key' : pages.length ? 'pages' : 'start'; paint(); },
       () => { if (ctl) ctl.close(); }));
     else if (phase === 'key') put(body,
       h('p', { class: 'form-for' }, 'Snap your notes and each detail goes on the right surgeon’s card.'),
@@ -1638,16 +1656,28 @@ function openNotesSheet() {
       h('section', { class: 'group' },
         h('h3', { class: 'group-h' }, 'One-time setup'),
         h('p', null, 'Paste your key once. It stays on this phone and is never in backups or links.'),
-        keyForm(() => { note = ''; code = ''; phase = 'start'; paint(); })));
+        keyForm(() => { note = ''; code = ''; phase = pages.length ? 'pages' : 'start'; paint(); })));
     else if (phase === 'start') put(body,
-      h('p', { class: 'form-for' }, 'Snap a page of your notes. Each detail goes on the right surgeon’s card.'),
+      h('p', { class: 'form-for' }, 'Snap a page of your notes. Add the next pages if there are more, then it reads them all together.'),
       noteBox(),
       photoBtn('btn btn-pink btn-block rd-go', 'Take a photo of your notes', 'read-go'),
       callout('warn', 'No patient, no photo.', 'Only your own notes about surgeons. No patient names, stickers or paperwork.'),
-      h('p', { class: 'hint' }, 'It reads your notes and you check them. Nothing changes until you tap Save, and the photo isn’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
+      h('p', { class: 'hint' }, 'It reads your notes and you check them. Nothing changes until you tap Save, and the photos aren’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
+      picker);
+    else if (phase === 'pages') put(body,
+      h('p', { class: 'form-for' }, pages.length === 1 ? 'Page 1 is in. Add the next page, or read it now.' : pages.length + ' pages are in. Add another, or read them all now.'),
+      noteBox(),
+      h('div', { class: 'rd-pages' }, pages.map((pg, i) => h('figure', { class: 'rd-page' },
+        h('img', { src: pg.url, alt: 'Page ' + (i + 1) }),
+        h('figcaption', null, 'Page ' + (i + 1)),
+        h('button', { class: 'rd-page-x', type: 'button', 'aria-label': 'Remove page ' + (i + 1), onclick: () => removePage(i) }, icon('x'))))),
+      pages.length < R.MAX_PHOTOS ? photoBtn('btn btn-quiet btn-block rd-add', 'Add another page', 'read-add')
+        : h('p', { class: 'hint' }, 'That’s ' + R.MAX_PHOTOS + ' pages, the most at once. Read these, then do the rest.'),
+      h('button', { class: 'btn btn-pink btn-block rd-go', type: 'button', id: 'read-now', onclick: () => read() }, icon('check'), pages.length === 1 ? 'Read this page' : 'Read all ' + pages.length + ' pages'),
+      h('p', { class: 'hint' }, 'No patient names, stickers or paperwork on any page.'),
       picker);
     else if (phase === 'reading') put(body,
-      h('div', { class: 'rd-shots' }, shots.map(u => h('img', { src: u, alt: '' }))),
+      h('div', { class: 'rd-shots' }, pages.map(pg => h('img', { src: pg.url, alt: '' }))),
       h('p', { class: 'rd-wait', role: 'status' }, h('span', { class: 'rd-spin', 'aria-hidden': 'true' }), 'Reading your notes…'),
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => { stopWhy = 'stopped'; if (ctrl) ctrl.abort(); } }, 'Stop'));
     else if (phase === 'stop') put(body,
@@ -1781,17 +1811,16 @@ function openNotesSheet() {
         h('span', { class: 'vc-v' }, what)));
   }
 
-  async function read(files) {
+  // Reads the pages waiting in pages. They stay if it doesn't work, so Read can just be tapped again.
+  async function read() {
     if (!state.aiConsent) { phase = 'consent'; paint(); return; }   // never sent without permission
     if (!state.readKey) { phase = 'key'; paint(); return; }
-    files = files.filter(f => !f.type || /^image\//.test(f.type)).slice(0, R.MAX_PHOTOS);
-    if (!files.length) { note = READ_ERRORS.photo; code = 'not a photo'; phase = 'start'; paint(); return; }
-    dropShots();
-    shots = files.map(f => URL.createObjectURL(f));
+    const files = pages.map(pg => pg.file).slice(0, R.MAX_PHOTOS);
+    if (!files.length) { phase = 'start'; paint(); return; }
     phase = 'reading'; note = ''; code = ''; stopWhy = '';
     paint();
     ctrl = new AbortController();
-    const timer = setTimeout(() => { stopWhy = 'slow'; if (ctrl) ctrl.abort(); }, 150000);   // thinking runs by default on Sonnet 5.5
+    const timer = setTimeout(() => { stopWhy = 'slow'; if (ctrl) ctrl.abort(); }, 150000 + 15000 * files.length);   // thinking runs by default on Sonnet 5.5
     try {
       const images = [];
       for (const f of files) images.push(await R.shrink(f));
@@ -1804,23 +1833,23 @@ function openNotesSheet() {
       if (got.patient) { phase = 'stop'; stop = 'patient'; groups = []; unsure = []; }
       else if (!got.groups.length) { phase = 'stop'; stop = got.unreadable ? 'unreadable' : 'nothing'; groups = []; }
       else { groups = got.groups.map(prepGroup); phase = 'review'; cut = got.cut; if (ctl) ctl.markDirty(); }
+      dropPages();
     } catch (e) {
       const why = stopWhy || (e && e.code) || 'other';
       code = why === 'stopped' ? '' : [why, e && e.detail].filter(Boolean).join(': ');
-      if (why === 'stopped') { phase = 'start'; note = ''; }
+      if (why === 'stopped') { phase = 'pages'; note = ''; }
       else if (why === 'key') { phase = 'key'; note = READ_ERRORS.key; }
-      else { phase = 'start'; note = READ_ERRORS[why] || READ_ERRORS.other; }
+      else { phase = 'pages'; note = READ_ERRORS[why] || READ_ERRORS.other; }
     } finally {
       clearTimeout(timer);
       ctrl = null;
-      dropShots();
     }
     if (!closed) paint();
   }
 
   ctl = openSheet({
     title: 'Read my notes', body, onSave: save,
-    onClose: () => { closed = true; if (ctrl) { stopWhy = 'stopped'; ctrl.abort(); } dropShots(); },
+    onClose: () => { closed = true; if (ctrl) { stopWhy = 'stopped'; ctrl.abort(); } dropPages(); },
   });
   paint();
 
