@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.26.0';
+const APP_VERSION = '1.27.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -146,6 +146,7 @@ const ICONS = {
   smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9.5 9.5h.01M14.5 9.5h.01"/>',
   home: '<path d="M4 11 12 4.5l8 6.5"/><path d="M6 9.5V20h4.5v-5.5h3V20H18V9.5"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/>',
   user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   offline: '<path d="M3 3l18 18"/><path d="M8.6 15.6a5 5 0 0 1 6.8 0M5.2 12.2a10 10 0 0 1 4.3-2.4M14.6 9.9a10 10 0 0 1 4.2 2.3M2 8.8a15 15 0 0 1 4.6-2.9M10.2 5.1A15 15 0 0 1 22 8.8"/><path d="M12 19.5h.01"/>',
@@ -969,6 +970,7 @@ function paintProcedure() {
       quick.length ? h('div', { class: 'quick' }, quick) : null,
       template ? h('p', { class: 'based-on' }, icon('layers'), 'Started from the standard ' + template.name.toLowerCase() + ' card') : null,
       roleSwitch()),
+    quickLook(p, s),
     canEdit() && state.surgeons.has(p.surgeonId) ? h('div', { class: 'page-actions' },
       h('button', { class: 'btn btn-quiet btn-sm', type: 'button', onclick: () => openVoiceSheet(p.surgeonId, id) }, icon('mic'), 'Say what changed')) : null,
     recentCallout(sourcesForProcedure(id), () => openHistorySheet(sourcesForProcedure(id), 'Changes · ' + (p.name || 'card'))),
@@ -987,6 +989,25 @@ function paintProcedure() {
     h('section', { class: 'print-cta' },
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openShareSheet(id) }, icon('qr'), 'Share card'),
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openPrintSheet(id) }, icon('printer'), 'Print card')));
+}
+// Quick look: the few things to know at a glance before the case, shortened from what the card
+// says further down. Six lines at most; the full card is still below.
+function quickLook(p, s) {
+  const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+  const few = (items, n) => items.length > n ? items.slice(0, n).join(', ') + ' +' + (items.length - n) + ' more' : items.join(', ');
+  const rows = [
+    ['Gloves', cut([gloveText(s.gloveSize), s.gloveNotes].filter(Boolean).join(', '), 60)],
+    ['Position', cut(p.positioning, 60)],
+    ['Prep', cut(p.prep, 40)],
+    ['Robot', cut(p.robot, 30)],
+    ['Trays', few(lines(p.trays).map(x => cut(x, 30)), 2)],
+    ['Key items', few(lines(p.instruments).map(x => cut(x, 28)), 3)],
+    ['Implants', cut([p.vendor, p.system].filter(Boolean).join(' '), 50)],
+  ].filter(r => r[1]).slice(0, 6);
+  if (rows.length < 2) return null;
+  return h('section', { class: 'quick-look', 'aria-label': 'Quick look' },
+    h('h2', { class: 'sec-h' }, h('span', { class: 'lab' }, icon('bolt'), 'Quick look')),
+    h('dl', { class: 'ql' }, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])));
 }
 function hasSetup(p) { return !!(p.positioning || p.prep || p.dressings); }
 function hasImplants(p) { return !!(p.vendor || p.system || p.sizes || p.repName || p.repPhone || p.repInRoom || lines(p.loaners).length || p.loanerNote || p.cement); }

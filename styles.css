@@ -836,3 +836,9 @@ label.btn { cursor: pointer; -webkit-tap-highlight-color: transparent; user-sele
 .rd-page-x { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); cursor: pointer; }
 .rd-page-x .ic { width: 16px; height: 16px; }
 .rd-add { min-height: 52px; }
+.quick-look { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--r); }
+.quick-look .sec-h { margin: 0; }
+.ql { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.ql dt { color: var(--ink-2); font-size: 15px; }
+.ql dd { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+@media print { .quick-look { display: none; } }
