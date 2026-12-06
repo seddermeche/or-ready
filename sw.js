@@ -1,13 +1,14 @@
 // Mise OR service worker: keeps the app working without signal.
 // When the app changes, bump VERSION so phones download the new files.
 
-const VERSION = 'or-ready-v25';
+const VERSION = 'or-ready-v26';
 // Hospital surgeon lists live in their own cache, so an app update never deletes the ones
 // a nurse already opened (they keep working in the OR with no signal).
 const LISTS = 'or-ready-surgeon-lists';
 const FILES = [
   './',
   'index.html',
+  'privacy.html',
   'styles.css',
   'app.js',
   'db.js',
@@ -71,7 +72,9 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    event.respondWith(caches.match('index.html').then(hit => hit || fetch(req)).catch(() => caches.match('index.html')));
+    // The privacy policy opens as its own page; every other address opens the app.
+    const page = url.pathname.endsWith('/privacy.html') ? 'privacy.html' : 'index.html';
+    event.respondWith(caches.match(page).then(hit => hit || fetch(req)).catch(() => caches.match(page)));
     return;
   }
   // A hospital's surgeon list is saved the first time it's opened. After that it opens

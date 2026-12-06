@@ -820,3 +820,8 @@ html.locked { overscroll-behavior: none; }
 .rd-unsure { margin: 0; padding-left: 20px; color: var(--ink-2); }
 .rd-code { margin-top: -6px; color: var(--ink-3); font-size: 13px; overflow-wrap: anywhere; }
 label.btn { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+
+/* Read my notes: asking before a photo goes to Anthropic */
+.rd-consent { margin: 10px 0 14px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); }
+.rd-consent b { color: var(--ink); }
+.rd-consent + .btn { margin-bottom: 8px; }

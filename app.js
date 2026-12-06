@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.21.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -81,6 +81,7 @@ const state = {
   dayPulls: {},         // 'YYYY-MM-DD' -> ticked items on that day's pull list
   hospitalNotes: {},    // hospital id -> notes for a nurse's first shift there (phone numbers, places, good to know)
   readKey: '',          // the Claude key for Read my notes: on this phone only, never in backups or links
+  aiConsent: null,      // when she allowed Read my notes to send photos to Anthropic (Apple rule 5.1.2(i))
   pullRoom: '',         // the room the day's pull list shows ('' = all rooms)
   view: { name: 'home' },
 };
@@ -268,11 +269,12 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes, readKey, backupSnooze] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes, readKey, backupSnooze, aiConsent] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
       store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}), store.getMeta('dayPulls', {}),
       store.getMeta('hospitalNotes', {}), store.getMeta('readKey', ''), store.getMeta('backupSnooze', null),
+      store.getMeta('aiConsent', null),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
@@ -286,6 +288,7 @@ async function boot() {
     state.dayPulls = dayPulls && typeof dayPulls === 'object' && !Array.isArray(dayPulls) ? dayPulls : {};
     state.hospitalNotes = hospitalNotes && typeof hospitalNotes === 'object' && !Array.isArray(hospitalNotes) ? hospitalNotes : {};
     state.readKey = typeof readKey === 'string' ? readKey : '';
+    state.aiConsent = typeof aiConsent === 'string' ? aiConsent : null;
     state.storage = 'device';
   } catch (e) {
     state.storage = 'memory';
@@ -1495,6 +1498,28 @@ const READ_ERRORS = {
 };
 // Typing in these isn't an unsaved change to the sheet.
 function hushInput(el) { const stop = e => e.stopPropagation(); el.addEventListener('input', stop); el.addEventListener('change', stop); return el; }
+// Read my notes sends a photo (and the surgeon and card names) to Anthropic, so it asks first, once,
+// and can be turned off in Settings. Nothing is sent without it.
+const PRIVACY_URL = 'privacy.html';
+async function setAiConsent(on) {
+  state.aiConsent = on ? nowIso() : null;
+  if (state.storage === 'device') { try { await store.setMeta('aiConsent', state.aiConsent); } catch (e) { /* kept for this visit */ } }
+}
+function consentPart(onAllow, onLater) {
+  return [
+    h('p', { class: 'form-for' }, 'Before Claude reads your notes'),
+    h('section', { class: 'group' },
+      h('p', null, 'Read my notes sends your photo to Anthropic, the company that makes Claude, an AI. Claude reads the handwriting and sends back what it found, and you check it before anything is saved.'),
+      h('ul', { class: 'rd-consent' },
+        h('li', null, h('b', null, 'What’s sent: '), 'the photo you take, and the names of your surgeons and cards, so each note lands on the right card.'),
+        h('li', null, h('b', null, 'When: '), 'only when you take or pick a photo here. Nothing else on your phone is sent.'),
+        h('li', null, h('b', null, 'After: '), 'Mise OR doesn’t keep the photo. Anthropic handles it under ', h('a', { href: 'https://www.anthropic.com/legal/privacy', target: '_blank', rel: 'noopener' }, 'its privacy policy'), '.'),
+        h('li', null, h('b', null, 'Never: '), 'patient names, stickers or paperwork in the photo.')),
+      h('button', { class: 'btn btn-pink btn-block', type: 'button', id: 'rd-allow', onclick: onAllow }, icon('check'), 'Allow and continue'),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'rd-later', onclick: onLater }, 'Not now'),
+      h('p', { class: 'hint' }, 'You can turn this off any time in Settings. ', h('a', { href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, 'Privacy policy'))),
+  ];
+}
 async function setReadKey(v) {
   state.readKey = v;
   if (state.storage === 'device') { try { await store.setMeta('readKey', v); } catch (e) { /* kept for this visit */ } }
@@ -1522,11 +1547,17 @@ function notesSettings() {
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'read-key-remove', onclick: async () => { await setReadKey(''); paint(); toast('Key removed from this phone'); } }, icon('trash'), 'Remove the key'));
     else put(box, h('p', { class: 'hint' }, 'To turn it on, paste a Claude API key once.'), keyForm(() => { paint(); toast('Key saved on this phone'); }));
   };
+  const allow = h('div', { class: 'rd-key' });
+  const paintAllow = () => put(allow, state.aiConsent
+    ? [h('p', { class: 'hint key-line' }, icon('check'), h('span', null, 'You allowed photos to go to Anthropic to be read, on ' + shortDate(state.aiConsent) + '.')),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'rd-revoke', onclick: async () => { await setAiConsent(false); paintAllow(); toast('Read my notes is off. Nothing will be sent.'); } }, icon('x'), 'Stop sending photos to Anthropic')]
+    : h('p', { class: 'hint' }, 'Off. It asks before sending anything the next time you use it.'));
   paint();
+  paintAllow();
   return h('section', { class: 'group', id: 'set-notes' },
     h('h3', { class: 'group-h' }, 'Read my notes'),
     h('p', null, 'Take a photo of your own notes and Claude, an AI from Anthropic, reads the handwriting and puts each detail on the right card. You check everything before it saves, and the photo isn’t kept. Each photo costs about 1 to 2 cents on the Anthropic account the key belongs to.'),
-    box);
+    allow, box);
 }
 function allSurgeons() { return [...state.surgeons].sort((a, b) => sortKey(a[1].name).localeCompare(sortKey(b[1].name))); }
 function newSurgeonDoc(name, at) {
@@ -1560,7 +1591,7 @@ function applyRead(changes, s, p) {
 }
 function openNotesSheet() {
   let ctl = null, ctrl = null, stopWhy = '', closed = false;
-  let phase = state.readKey ? 'start' : 'key';
+  let phase = !state.aiConsent ? 'consent' : state.readKey ? 'start' : 'key';
   let note = '';          // why the last try didn't work
   let code = '';          // the short code behind it, so a problem can be reported
   let stop = '';          // 'patient', 'unreadable' or 'nothing'
@@ -1590,7 +1621,10 @@ function openNotesSheet() {
   function paint() {
     const saveBtn = $('#sheet-save');   // kept in place so the title stays centered
     if (saveBtn) { saveBtn.style.visibility = phase === 'review' ? '' : 'hidden'; saveBtn.disabled = phase !== 'review'; }
-    if (phase === 'key') put(body,
+    if (phase === 'consent') put(body, consentPart(
+      async () => { await setAiConsent(true); phase = state.readKey ? 'start' : 'key'; paint(); },
+      () => { if (ctl) ctl.close(); }));
+    else if (phase === 'key') put(body,
       h('p', { class: 'form-for' }, 'Snap your notes and each detail goes on the right surgeon’s card.'),
       noteBox(),
       h('section', { class: 'group' },
@@ -1698,6 +1732,7 @@ function openNotesSheet() {
   }
 
   async function read(files) {
+    if (!state.aiConsent) { phase = 'consent'; paint(); return; }   // never sent without permission
     if (!state.readKey) { phase = 'key'; paint(); return; }
     files = files.filter(f => !f.type || /^image\//.test(f.type)).slice(0, R.MAX_PHOTOS);
     if (!files.length) { note = READ_ERRORS.photo; code = 'not a photo'; phase = 'start'; paint(); return; }
@@ -4114,7 +4149,8 @@ function openSettings(focusKey) {
     notesSettings(),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Privacy'),
-      h('p', null, 'Mise OR never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips, small talk (hobbies, food, pets) and case check-ins stay on this phone.')),
+      h('p', null, 'Mise OR never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips, small talk (hobbies, food, pets) and case check-ins stay on this phone.'),
+      h('a', { class: 'btn btn-quiet btn-block', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, icon('lock'), 'Read the privacy policy')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Works without signal'),
       h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so Mise OR works in the OR even with no signal. Changes you make offline are saved right away.')),
