@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.27.1';
+const APP_VERSION = '1.28.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1577,7 +1577,7 @@ function notesSettings() {
   paintAllow();
   return h('section', { class: 'group', id: 'set-notes' },
     h('h3', { class: 'group-h' }, 'Read my notes'),
-    h('p', null, 'Take a photo of your own notes and each detail goes on the right card. You check everything before it saves, and the photo isn’t kept. Each photo costs about 1 to 2 cents on the account the key belongs to.'),
+    h('p', null, 'Take a photo of your own notes and each detail goes on the right card. You check everything before it saves, and the photo isn’t kept. Each reading costs a few cents on the account the key belongs to.'),
     allow, box);
 }
 function allSurgeons() { return [...state.surgeons].sort((a, b) => sortKey(a[1].name).localeCompare(sortKey(b[1].name))); }
@@ -1683,6 +1683,7 @@ function openNotesSheet() {
       noteBox(),
       photoBtn('btn btn-pink btn-block rd-go', 'Take a photo of your notes', 'read-go'),
       callout('warn', 'No patient, no photo.', 'Only your own notes about surgeons. No patient names, stickers or paperwork.'),
+      h('p', { class: 'hint' }, 'Best results: lay the page flat in good light and fill the screen with it.'),
       h('p', { class: 'hint' }, 'It reads your notes and you check them. Nothing changes until you tap Save, and the photos aren’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
       picker);
     else if (phase === 'pages') put(body,
@@ -1711,11 +1712,13 @@ function openNotesSheet() {
     else put(body,
       h('p', { class: 'form-for' }, 'Here’s what I read. Check where each part goes, untick anything I got wrong, then tap Save.'),
       cut ? callout('warn', 'That was a lot at once.', 'Some of your notes may be missing below. Read fewer pages at a time to get the rest.') : null,
+      hardToRead() ? callout('warn', plural(hardToRead(), 'item') + ' hard to read.', 'They’re marked below. Check them against your notes and untick any that are wrong.') : null,
       groups.map(groupPart),
       unsure.length ? unsurePart() : null,
       photoBtn('btn btn-quiet btn-block', 'Read a different photo instead'),
       picker);
   }
+  function hardToRead() { return groups.reduce((n, g) => n + rowsOf(g).filter(c => c.check).length, 0); }
   function unsurePart() {
     return h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Couldn’t place these'),
@@ -1829,7 +1832,8 @@ function openNotesSheet() {
     return h('label', { class: 'vc-item' + (ok ? '' : ' is-off'), for: id }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
       h('span', { class: 'vc-txt' },
         h('span', { class: 'chg-l' }, c.field === 'tips' ? icon('lock') : null, (READ_LABELS[c.field] || c.label) + (g.hasCard ? ' · ' + (c.doc === 'surgeons' ? 'Surgeon' : 'Card') : '')),
-        h('span', { class: 'vc-v' }, what)));
+        h('span', { class: 'vc-v' }, what),
+        c.check ? h('span', { class: 'rd-check' }, icon('alert'), 'Hard to read. Check it.') : null));
   }
 
   // Reads the pages waiting in pages. They stay if it doesn't work, so Read can just be tapped again.

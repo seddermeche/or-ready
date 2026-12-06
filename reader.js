@@ -8,7 +8,8 @@ import { APPROACHES } from './catalog.js';
 export const MODEL = 'claude-sonnet-5-5';
 const BACKUP_MODEL = 'claude-opus-5-5';   // used only if the account doesn't find MODEL
 const API = 'https://api.anthropic.com/v1/messages';
-export const MAX_PHOTOS = 6;   // several cards for one surgery fit in one reading
+export const MAX_PHOTOS = 6;
+const MAX_EDGE = 2576, MAX_TILES = 4784;   // the most Sonnet 5.5 reads at full detail   // several cards for one surgery fit in one reading
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
 
 // Where a detail can go. doc: the surgeon, or one procedure card.
@@ -73,6 +74,12 @@ Several pages or cards at once
 - Keep what the nurse and scrub need to set up and run the room: gloves and gown, positioning, prep, trays and instruments, sutures, medications on the field, machines and settings, implants, dressings, specimen and count notes. Leave out draping steps, step-by-step surgical technique, and supplies every case uses anyway, unless the surgeon wants something different from usual.
 - When the cards disagree on a single value (like glove size, prep or positioning), file what most of them say, or the newest one if dates are shown, and put the other version in unsure, like "One card says Betadine prep, the others ChloraPrep".
 
+Reading handwriting
+- These are quick notes written between cases, often messy. Read every word carefully, including margins, arrows and notes squeezed between lines.
+- OR shorthand: c̄ or w/ means with, s̄ or w/o means without, x2 means two, # means a size or number (#7 gloves, #10 blade), "pref" means prefers, ↑ more, ↓ less.
+- Crossed-out text was replaced or dropped: don't file it, unless the notes say the surgeon stopped using it (then "remove"). Circled, starred or underlined items matter most.
+- When a word is hard to read, prefer the real OR item it most likely is (suture, instrument, brand, prep) if you're confident. If you're not sure, still file your best reading but set check to true, so the nurse looks at it. Never invent a size, number or setting that you can't read; put that part in unsure.
+
 Matching
 - The nurse's surgeons and cards are listed with refs like S3 and P12. When a note is about one of them, give its ref, even when the notes abbreviate or misspell it (for example "lap chole" for Laparoscopic cholecystectomy). Use a ref only when you're sure; otherwise leave it empty.
 - Always give the surgeon and procedure names the way the notes write them, cleaned up ("Dr. Patel", "Lap chole"). Leave card_name empty for notes about the surgeon only.`;
@@ -103,6 +110,7 @@ const TOOL = {
                   field: { type: 'string', enum: Object.keys(SPOTS) },
                   op: { type: 'string', enum: ['set', 'add', 'remove'] },
                   value: { type: 'string' },
+                  check: { type: 'boolean', description: 'True if the handwriting here was hard to read or you chose between two readings.' },
                 },
                 required: ['field', 'op', 'value'],
               },
@@ -130,8 +138,9 @@ function base64(blob) {
     r.readAsDataURL(blob);
   });
 }
-// Shrinks a photo to about 1.15 megapixels (what the model reads best) as a JPEG, so it uploads
-// quickly on hospital Wi-Fi. Opens it the same way setup photos are opened, which works on
+// Shrinks a photo to the most the model reads in full (2576 px on the long side and 4784 tiles of
+// 28 x 28 px, about 3.7 megapixels, on Sonnet 5.5 and Opus 5.5) as a JPEG: small handwriting stays
+// sharp, and nothing bigger is sent than it would read. Opens it the same way setup photos are opened, which works on
 // iPhones; if the phone still can't shrink it, the photo goes as it is when Claude can read that
 // kind. Returns { data: base64, type }.
 export async function shrink(file) {
@@ -146,7 +155,9 @@ export async function shrink(file) {
     }
     const w0 = src.naturalWidth || src.width, h0 = src.naturalHeight || src.height;
     if (!w0 || !h0) throw new Error('size');
-    const k = Math.min(1, 1568 / Math.max(w0, h0), Math.sqrt(1150000 / (w0 * h0)));
+    let k = Math.min(1, MAX_EDGE / Math.max(w0, h0), Math.sqrt(MAX_TILES * 784 / (w0 * h0)));
+    const tiles = f => Math.ceil(Math.round(w0 * f) / 28) * Math.ceil(Math.round(h0 * f) / 28);
+    while (k > 0.05 && tiles(k) > MAX_TILES) k *= 0.99;
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w0 * k));
     c.height = Math.max(1, Math.round(h0 * k));
@@ -154,7 +165,7 @@ export async function shrink(file) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(src, 0, 0, c.width, c.height);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
     if (!blob || !blob.size) throw new Error('jpeg');
     return { data: await base64(blob), type: 'image/jpeg' };
   } catch (e) {
@@ -273,18 +284,18 @@ function fit(c) {
   if (spot.kind === 'glove') {
     const m = value.replace(/½/g, '.5').replace(/\s+1\/2\b/g, '.5').match(/\b([5-9](?:\.5)?)\b/);
     if (!m || !GLOVES.includes(m[1])) return null;
-    return { doc: spot.doc, field: c.field, op: 'set', value: m[1] };
+    return { doc: spot.doc, field: c.field, op: 'set', value: m[1], check: c.check === true };
   }
   if (spot.kind === 'one') {
     const k = norm(value).replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
     const words = SAY_AS[c.field] || {};
     const v = words[k] || (spot.opts.includes(k) ? k : '') || Object.keys(words).filter(w => w.length > 1).map(w => (new RegExp('\\b' + w + '\\b').test(k) ? words[w] : '')).find(Boolean) || '';
     if (!v || !spot.opts.includes(v)) return null;
-    return { doc: spot.doc, field: c.field, op: 'set', value: v };
+    return { doc: spot.doc, field: c.field, op: 'set', value: v, check: c.check === true };
   }
   if (spot.kind === 'list' && op === 'set') op = 'add';
   if (spot.kind === 'note' && op === 'set') op = 'add';
-  return { doc: spot.doc, field: c.field, op, value };
+  return { doc: spot.doc, field: c.field, op, value, check: c.check === true };
 }
 // What Claude filed, checked against the refs it was given. Groups about the same surgeon and card
 // are put together. Returns { patient, unreadable, groups: [{ sid, sname, pid, pname, changes }], unsure }.

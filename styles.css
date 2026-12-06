@@ -842,3 +842,5 @@ label.btn { cursor: pointer; -webkit-tap-highlight-color: transparent; user-sele
 .ql dt { color: var(--ink-2); font-size: 15px; }
 .ql dd { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 @media print { .quick-look { display: none; } }
+.rd-check { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 700; }
+.rd-check .ic { width: 14px; height: 14px; }
