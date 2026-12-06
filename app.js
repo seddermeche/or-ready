@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.25.3';
+const APP_VERSION = '1.25.4';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1594,6 +1594,7 @@ function openNotesSheet() {
   let phase = !state.aiConsent ? 'consent' : state.readKey ? 'start' : 'key';
   let note = '';          // why the last try didn't work
   let code = '';          // the short code behind it, so a problem can be reported
+  let cut = false;        // the answer was too long and got cut off: some of the notes may be missing
   let stop = '';          // 'patient', 'unreadable' or 'nothing'
   let groups = [], unsure = [], shots = [];
   const off = new Set();  // rows the nurse unticked
@@ -1651,6 +1652,7 @@ function openNotesSheet() {
       picker);
     else put(body,
       h('p', { class: 'form-for' }, 'Here’s what I read. Check where each part goes, untick anything I got wrong, then tap Save.'),
+      cut ? callout('warn', 'That was a lot at once.', 'Some of your notes may be missing below. Read fewer pages at a time to get the rest.') : null,
       groups.map(groupPart),
       unsure.length ? unsurePart() : null,
       photoBtn('btn btn-quiet btn-block', 'Read a different photo instead'),
@@ -1753,7 +1755,7 @@ function openNotesSheet() {
       unsure = got.unsure;
       if (got.patient) { phase = 'stop'; stop = 'patient'; groups = []; unsure = []; }
       else if (!got.groups.length) { phase = 'stop'; stop = got.unreadable ? 'unreadable' : 'nothing'; groups = []; }
-      else { groups = got.groups.map(prepGroup); phase = 'review'; if (ctl) ctl.markDirty(); }
+      else { groups = got.groups.map(prepGroup); phase = 'review'; cut = got.cut; if (ctl) ctl.markDirty(); }
     } catch (e) {
       const why = stopWhy || (e && e.code) || 'other';
       code = why === 'stopped' ? '' : [why, e && e.detail].filter(Boolean).join(': ');

@@ -6,6 +6,7 @@
 import { APPROACHES } from './catalog.js';
 
 export const MODEL = 'claude-sonnet-5-5';
+const BACKUP_MODEL = 'claude-opus-5-5';   // used only if the account doesn't find MODEL
 const API = 'https://api.anthropic.com/v1/messages';
 export const MAX_PHOTOS = 4;
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -196,36 +197,40 @@ function whyFailed(status, data) {
 export async function read({ key, images, cards, signal }) {
   const fields = Object.entries(SPOTS).map(([f, s]) => '- ' + f + ' (' + (s.doc === 'surgeons' ? 'surgeon' : 'card') + '): ' + s.say).join('\n');
   const text = 'Fields you can file to:\n' + fields + '\n\nThe nurse\'s surgeons and cards:\n' + (cards || 'None yet.') + '\n\nRead the photo' + (images.length > 1 ? 's (pages of the same notes)' : '') + ' and call file_notes.';
-  let res;
-  try {
-    res = await fetch(API, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2026-10-21',   // the current API version; this request uses nothing it changed
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 4096,
-        system: SYSTEM,
-        tools: [TOOL],
-        tool_choice: { type: 'tool', name: TOOL.name },
-        messages: [{ role: 'user', content: images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat([{ type: 'text', text }]) }],
-      }),
-      signal,
-    });
-  } catch (e) {
-    if (signal && signal.aborted) throw fail('stopped');
-    throw fail(navigator.onLine === false ? 'offline' : 'network', clip((e && (e.name + ': ' + e.message)) || 'fetch', 80));
+  const content = images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })).concat([{ type: 'text', text }]);
+  for (const model of [MODEL, BACKUP_MODEL]) {
+    let res;
+    try {
+      res = await fetch(API, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': key,
+          'anthropic-version': '2026-10-21',   // the current API version; this request uses nothing it changed
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        // Room for a long answer: a full card's worth of notes over several pages.
+        body: JSON.stringify({ model, max_tokens: 16000, system: SYSTEM, tools: [TOOL], tool_choice: { type: 'tool', name: TOOL.name }, messages: [{ role: 'user', content }] }),
+        signal,
+      });
+    } catch (e) {
+      if (signal && signal.aborted) throw fail('stopped');
+      throw fail(navigator.onLine === false ? 'offline' : 'network', clip((e && (e.name + ': ' + e.message)) || 'fetch', 80));
+    }
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* no body */ }
+    const err = (data && data.error) || {};
+    if (!res.ok) {
+      if (res.status === 404 && model !== BACKUP_MODEL) continue;   // this account doesn't have that model: try the other one
+      throw fail(whyFailed(res.status, data), res.status + ' ' + clip(err.type, 40) + (err.message ? ': ' + clip(err.message, 140) : ''));
+    }
+    const stop = data && data.stop_reason;
+    const use = (data && Array.isArray(data.content) ? data.content : []).find(b => b && b.type === 'tool_use' && b.name === TOOL.name);
+    if (use && use.input && typeof use.input === 'object') return stop === 'max_tokens' ? Object.assign({}, use.input, { cut: true }) : use.input;
+    if (stop === 'max_tokens') throw fail('too-big', 'the answer was cut off');
+    throw fail('other', 'no answer' + (stop ? ', ' + clip(stop, 30) : ''));
   }
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* no body */ }
-  if (!res.ok) throw fail(whyFailed(res.status, data), res.status + ' ' + clip((data && data.error && data.error.type) || '', 40));
-  const use = (data && Array.isArray(data.content) ? data.content : []).find(b => b && b.type === 'tool_use' && b.name === TOOL.name);
-  if (!use || !use.input || typeof use.input !== 'object') throw fail('other', 'no answer, ' + clip(data && data.stop_reason, 30));
-  return use.input;
+  throw fail('other', 'no model');
 }
 
 /* ---------- Checking the answer ---------- */
@@ -267,7 +272,7 @@ function fit(c) {
 // What Claude filed, checked against the refs it was given. Groups about the same surgeon and card
 // are put together. Returns { patient, unreadable, groups: [{ sid, sname, pid, pname, changes }], unsure }.
 export function parseReply(input, refs, docs) {
-  const out = { patient: false, unreadable: false, groups: [], unsure: [] };
+  const out = { patient: false, unreadable: false, cut: !!(input && input.cut), groups: [], unsure: [] };
   if (!input || typeof input !== 'object') { out.unreadable = true; return out; }
   if (input.patient_info === true) { out.patient = true; return out; }
   const unsure = (Array.isArray(input.unsure) ? input.unsure : []).filter(x => typeof x === 'string').map(x => clip(x, 120)).filter(Boolean).slice(0, 12);
