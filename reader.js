@@ -203,7 +203,7 @@ export async function read({ key, images, cards, signal }) {
       headers: {
         'content-type': 'application/json',
         'x-api-key': key,
-        'anthropic-version': '2023-06-01',
+        'anthropic-version': '2026-10-21',   // the current API version; this request uses nothing it changed
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
