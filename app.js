@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.25.5';
+const APP_VERSION = '1.25.6';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1618,6 +1618,13 @@ function openNotesSheet() {
   const dropShots = () => { shots.forEach(u => URL.revokeObjectURL(u)); shots = []; };
   const sOk = g => !!g.sel.s && g.sel.s !== 'skip';
   const usable = (g, c) => sOk(g) && (c.doc === 'surgeons' || (!!g.sel.p && g.sel.p !== 'skip'));
+  // A new surgeon or card takes the name the notes give, which she can type or fix herself.
+  const newLabel = (what, name) => String(name || '').trim() ? what + ': ' + String(name).trim() : what + ' (type the name)';
+  const bare = n => norm(n).replace(/^dr\.?\s+/, '').replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  const needOf = g => !g.sel.s ? 'Pick the surgeon these notes are about.'
+    : g.sel.s === 'new' && !g.sname.trim() ? 'Type the surgeon’s name.'
+    : sOk(g) && g.hasCard && !g.sel.p ? 'Pick the card for the procedure details.'
+    : sOk(g) && g.hasCard && g.sel.p === 'new' && !g.pname.trim() ? 'Type the name of the card.' : '';
 
   function paint() {
     const saveBtn = $('#sheet-save');   // kept in place so the title stays centered
@@ -1669,7 +1676,7 @@ function openNotesSheet() {
     const hasCard = g.changes.some(c => c.doc === 'procedures');
     let pid = '';
     if (hasCard && sid) pid = g.pid && (state.procedures.get(g.pid) || {}).surgeonId === sid ? g.pid : R.matchCard(g.pname, procsFor(sid));
-    return { id: 'g' + i, sname: g.sname, pname: g.pname, raw: g.changes, hasCard, rows: [],
+    return { id: 'g' + i, sname: g.sname || '', pname: g.pname || '', raw: g.changes, hasCard, rows: [],
       sel: { s: sid || (g.sname ? 'new' : ''), p: hasCard ? (pid || (g.pname ? 'new' : '')) : '' } };
   }
   // What would really change on the card it's going to (nothing already there).
@@ -1684,36 +1691,77 @@ function openNotesSheet() {
     sel.addEventListener('change', () => onPick(sel.value));
     return sel;
   }
+  function pickSurgeon(g, v) {
+    g.sel.s = v;
+    if (g.hasCard) {
+      const pid = v && v !== 'new' && v !== 'skip' ? R.matchCard(g.pname, procsFor(v)) : '';
+      g.sel.p = v === 'skip' ? '' : (pid || (g.pname.trim() || v === 'new' ? 'new' : ''));
+    }
+  }
   function whoSelect(g) {
     const opts = [];
     if (!g.sel.s) opts.push(['', 'Which surgeon?']);
-    if (g.sname) opts.push(['new', 'New surgeon: ' + g.sname]);
+    if (g.sname.trim()) opts.push(['new', newLabel('New surgeon', g.sname)]);
     for (const [id, s] of allSurgeons()) opts.push([id, s.name || 'Surgeon']);
+    if (!g.sname.trim()) opts.push(['new', newLabel('New surgeon', g.sname)]);
     opts.push(['skip', 'Don’t save these']);
     return choose(opts, g.sel.s, 'Surgeon' + (g.sname ? ', the notes say ' + g.sname : ''), v => {
-      g.sel.s = v;
-      if (g.hasCard) {
-        const pid = v && v !== 'new' && v !== 'skip' ? R.matchCard(g.pname, procsFor(v)) : '';
-        g.sel.p = v === 'skip' ? '' : (pid || (g.pname ? 'new' : ''));
-      }
+      pickSurgeon(g, v);
       paint();
+      if (v === 'new' && !g.sname.trim()) { const el = $('#rd-sname-' + g.id); if (el) el.focus(); }
     });
   }
   function cardSelect(g) {
     const opts = [];
     if (!g.sel.p) opts.push(['', 'Which card?']);
-    if (g.pname) opts.push(['new', 'New card: ' + g.pname]);
+    if (g.pname.trim()) opts.push(['new', newLabel('New card', g.pname)]);
     if (sOk(g) && g.sel.s !== 'new') for (const [id, p] of procsFor(g.sel.s)) opts.push([id, p.name || 'Card']);
+    if (!g.pname.trim()) opts.push(['new', newLabel('New card', g.pname)]);
     opts.push(['skip', 'Don’t save the card details']);
-    return choose(opts, g.sel.p, 'Card' + (g.pname ? ', the notes say ' + g.pname : ''), v => { g.sel.p = v; paint(); });
+    return choose(opts, g.sel.p, 'Card' + (g.pname ? ', the notes say ' + g.pname : ''), v => {
+      g.sel.p = v;
+      paint();
+      if (v === 'new' && !g.pname.trim()) { const el = $('#rd-pname-' + g.id); if (el) el.focus(); }
+    });
+  }
+  // The name box under a "New surgeon" or "New card" choice. Typing changes only the labels and the
+  // hint in place, so the keyboard stays up; a typed name that's already one of her surgeons picks them.
+  function nameBox(g, key, label, placeholder, refresh) {
+    const el = hushInput(h('input', { class: 'input rd-name', type: 'text', id: 'rd-' + key + '-' + g.id, placeholder, 'aria-label': label,
+      autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'done', maxlength: 80 }));
+    el.value = g[key];
+    el.addEventListener('input', () => { g[key] = el.value; refresh(); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+    if (key === 'sname') el.addEventListener('change', () => {
+      const b = bare(g.sname);
+      const hit = b ? allSurgeons().find(([, s]) => bare(s.name) === b) : null;
+      if (hit) { pickSurgeon(g, hit[0]); paint(); toast('That’s ' + (hit[1].name || 'one of your surgeons') + ', already in your list.'); }
+    });
+    return el;
   }
   function groupPart(g) {
     g.rows = rowsOf(g);
-    const need = !g.sel.s ? 'Pick the surgeon these notes are about.'
-      : sOk(g) && g.hasCard && !g.sel.p ? 'Pick the card for the procedure details.' : '';
+    const who = whoSelect(g);
+    const card = g.hasCard ? cardSelect(g) : null;
+    const needTxt = h('span');
+    const needEl = h('p', { class: 'hint rd-need' }, icon('info'), needTxt);
+    const refresh = () => {
+      const need = needOf(g);
+      needTxt.textContent = need;
+      needEl.hidden = !need;
+      const o1 = who.querySelector('option[value="new"]');
+      if (o1) o1.textContent = newLabel('New surgeon', g.sname);
+      const o2 = card && card.querySelector('option[value="new"]');
+      if (o2) o2.textContent = newLabel('New card', g.pname);
+    };
+    refresh();
     return h('section', { class: 'group rd-group' },
-      h('div', { class: 'rd-where' }, whoSelect(g), g.hasCard ? cardSelect(g) : null),
-      need ? h('p', { class: 'hint rd-need' }, icon('info'), need) : null,
+      h('div', { class: 'rd-where' },
+        who,
+        g.sel.s === 'new' ? nameBox(g, 'sname', 'Surgeon’s name', 'Dr. First Last', refresh) : null,
+        card,
+        card && sOk(g) && g.sel.p === 'new' ? nameBox(g, 'pname', 'Card name', 'Procedure, e.g. Lap chole', refresh) : null),
+      needEl,
       g.rows.length ? h('div', { class: 'list vc-items' }, g.rows.map((c, i) => rowOf(g, c, i)))
         : h('p', { class: 'muted' }, 'All of this is already on the card.'));
   }
@@ -1784,6 +1832,15 @@ function openNotesSheet() {
       if (picked.length) plan.push([g, picked]);
     }
     if (!plan.length) { toast('Nothing ticked to save.'); return; }
+    for (const [g, picked] of plan) {
+      const key = g.sel.s === 'new' && !g.sname.trim() ? 'sname'
+        : picked.some(c => c.doc === 'procedures') && g.sel.p === 'new' && !g.pname.trim() ? 'pname' : '';
+      if (!key) continue;
+      toast(key === 'sname' ? 'Type the surgeon’s name first.' : 'Type the name of the card first.', true);
+      const el = $('#rd-' + key + '-' + g.id);
+      if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); }
+      return;
+    }
     ctl.setBusy(true);
     const at = nowIso();
     const madeS = new Map(), madeP = new Map();
@@ -1795,14 +1852,14 @@ function openNotesSheet() {
         if (sid === 'new') {
           const k = norm(g.sname);
           if (madeS.has(k)) sid = madeS.get(k);
-          else { sid = newId(); await saveDoc('surgeons', sid, newSurgeonDoc(g.sname, at)); madeS.set(k, sid); }
+          else { sid = newId(); await saveDoc('surgeons', sid, newSurgeonDoc(g.sname.trim(), at)); madeS.set(k, sid); }
         }
         const s0 = state.surgeons.get(sid);
         let pid = picked.some(c => c.doc === 'procedures') ? g.sel.p : '', p0 = null, fresh = false;
         if (pid === 'new') {
           const k = sid + '|' + norm(g.pname);
           if (madeP.has(k)) { pid = madeP.get(k); p0 = state.procedures.get(pid); }
-          else { pid = newId(); p0 = newCardDoc(g.pname, sid, at); fresh = true; madeP.set(k, pid); }
+          else { pid = newId(); p0 = newCardDoc(g.pname.trim(), sid, at); fresh = true; madeP.set(k, pid); }
         } else if (pid) p0 = state.procedures.get(pid);
         const next = applyRead(picked, s0, p0);
         if (next.surgeon) { next.surgeon.updatedAt = at; HX.record('surgeons', s0, next.surgeon, state.me, at); await saveDoc('surgeons', sid, next.surgeon); }
