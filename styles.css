@@ -680,14 +680,25 @@ html.locked { overscroll-behavior: none; }
 
 /* Instrument pictures */
 .ia-svg * { vector-effect: non-scaling-stroke; }
+/* Polished steel, in layers (art.js). --ia-w scales the line widths to the picture's size. */
+.ia-svg { --ia-w: 1; }
+.ia-shadow * { stroke: #0E1A33; stroke-opacity: .14; stroke-width: calc(8px * var(--ia-w)); }
+.ia-shadow .solid { fill: #0E1A33; fill-opacity: .14; }
+.ia-edge * { stroke: #4A5568; stroke-width: calc(7px * var(--ia-w)); }
+.ia-edge .solid { fill: #4A5568; }
+.ia-metal * { stroke-width: calc(5px * var(--ia-w)); }
+.ia-metal :not(.solid) { fill: none; }
+.ia-shine * { stroke: #fff; stroke-opacity: .8; stroke-width: max(.6px, calc(1.2px * var(--ia-w))); fill: none; }
+.ia-marks * { stroke: #4A5568; stroke-width: max(.7px, calc(1.4px * var(--ia-w))); fill: none; }
+.ia-marks circle { fill: #6B7686; }
 .pull-list li.has-art { display: flex; align-items: center; gap: 10px; }
 .pull-list li.has-art .pull-item { flex: 1; min-width: 0; }
 .ia-thumb { flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); cursor: pointer; }
-.ia-thumb .ia-svg { width: 38px; height: 38px; stroke-width: 1.5px; }
+.ia-thumb .ia-svg { width: 40px; height: 40px; --ia-w: .42; }
 .ia-thumb:active { background: var(--accent-soft); }
 .ia-view { align-items: center; text-align: center; }
 .ia-big { display: grid; place-items: center; width: min(100%, 280px); aspect-ratio: 1; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
-.ia-big .ia-svg { width: 86%; height: 86%; stroke-width: 2.4px; }
+.ia-big .ia-svg { width: 90%; height: 90%; --ia-w: 1.15; }
 .ia-name { font-family: var(--font-display); font-weight: 800; font-stretch: 106%; font-size: 22px; line-height: 1.15; }
 .ia-kind { color: var(--pink-deep); font-weight: 700; }
 .ia-note { display: flex; align-items: flex-start; gap: 6px; text-align: left; }
@@ -695,7 +706,7 @@ html.locked { overscroll-behavior: none; }
 .ia-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @media (min-width: 520px) { .ia-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .ia-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); cursor: pointer; }
-.ia-cell .ia-svg { width: 64px; height: 64px; stroke-width: 1.8px; }
+.ia-cell .ia-svg { width: 70px; height: 70px; --ia-w: .62; }
 .ia-back { align-self: flex-start; margin-left: -10px; }
 .ia-cell-t { font-size: 13px; font-weight: 700; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 

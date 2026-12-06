@@ -1,6 +1,9 @@
-// Mise OR instrument pictures: simple line drawings so a new nurse knows what to pull.
+// Mise OR instrument pictures: drawings so a new nurse knows what to pull.
 // Each drawing is made pointing up (tip at the top, handle at the bottom, about 56 units long)
 // and shown tilted 45°. They're drawings, not to scale, and hospital sets vary.
+// The shapes are drawn as polished steel (see artSvg): a soft shadow, a dark edge, a steel body
+// and a thin shine. Closed shapes (blades, jaws, box locks) are filled solid; short marks
+// (serrations, ratchet teeth, the pivot screw) are drawn as fine dark lines on top.
 
 const A = {
   scissors: {
@@ -191,11 +194,54 @@ export function artKey(name) {
   return null;
 }
 export function artInfo(key) { return A[key] || null; }
+// A mark is a path made only of short single strokes: serrations, ratchet teeth, grooves.
+function isMark(d) {
+  return d.trim().split(/(?=M)/).every(sp => {
+    const m = sp.match(/^M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)\s*([hvlL])\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?\s*$/);
+    if (!m) return false;
+    const [, x, y, c, a, b] = m;
+    let dx = 0, dy = 0;
+    if (c === 'h') dx = +a; else if (c === 'v') dy = +a; else if (c === 'l') { dx = +a; dy = +b; } else { dx = +a - +x; dy = +b - +y; }
+    return Math.hypot(dx, dy) <= 5.2;
+  });
+}
+// A solid part: a path that closes (or comes back near its start), like a blade or a jaw.
+function isSolid(d) {
+  if (/[zZ]/.test(d)) return true;
+  if ((d.match(/M/g) || []).length > 1) return false;
+  const nums = (d.match(/-?[\d.]+/g) || []).map(Number);
+  if (nums.length < 4) return false;
+  return /[LQC][^A-Za-z]*$/.test(d) && Math.hypot(nums[nums.length - 2] - nums[0], nums[nums.length - 1] - nums[1]) <= 6;
+}
+const LAYERS = {};
+function layers(key) {
+  if (LAYERS[key]) return LAYERS[key];
+  const body = [], marks = [];
+  for (let e of A[key].d.match(/<(path|circle|rect)\b[^>]*\/>/g) || []) {
+    const d = (e.match(/\bd="([^"]*)"/) || [])[1];
+    const r = Number((e.match(/\br="([^"]*)"/) || [])[1] || 99);
+    if ((d && isMark(d)) || r < 2) { marks.push(e); continue; }
+    if (e.startsWith('<rect') || (d && isSolid(d))) e = e.replace(/^<(\w+)/, '<$1 class="solid"');
+    body.push(e);
+  }
+  return (LAYERS[key] = { body: body.join(''), marks: marks.join('') });
+}
+let gradN = 0;
 // The drawing as SVG markup (our own shapes, nothing from the card goes in it).
 export function artSvg(key, label) {
   const a = A[key];
   if (!a) return '';
-  return '<svg viewBox="-32 -32 64 64" class="ia-svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="' +
-    String(label || a.name).replace(/[<>&"]/g, '') + '"><g transform="rotate(45)">' + a.d + '</g></svg>';
+  const { body, marks } = layers(key);
+  const id = 'ia-steel-' + (++gradN);   // its own gradient, so a hidden copy never blanks a visible one
+  return '<svg viewBox="-32 -32 64 64" class="ia-svg" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="' +
+    String(label || a.name).replace(/[<>&"]/g, '') + '">' +
+    '<defs><linearGradient id="' + id + '" gradientUnits="userSpaceOnUse" x1="-22" y1="-22" x2="22" y2="22">' +
+    '<stop offset="0" stop-color="#F7F9FC"/><stop offset=".35" stop-color="#C3CBD6"/><stop offset=".55" stop-color="#EEF2F7"/><stop offset="1" stop-color="#8E99A8"/>' +
+    '</linearGradient></defs><g transform="rotate(45)">' +
+    '<g class="ia-shadow" transform="translate(1.1 1.1)">' + body + '</g>' +
+    '<g class="ia-edge">' + body + '</g>' +
+    '<g class="ia-metal" stroke="url(#' + id + ')" fill="url(#' + id + ')">' + body + '</g>' +
+    '<g class="ia-shine" transform="translate(-0.35 -0.35)">' + body + '</g>' +
+    '<g class="ia-marks">' + marks + '</g></g></svg>';
 }
 export const ART_KEYS = Object.keys(A);
