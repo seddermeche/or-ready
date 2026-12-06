@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.25.4';
+const APP_VERSION = '1.25.5';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1743,7 +1743,7 @@ function openNotesSheet() {
     phase = 'reading'; note = ''; code = ''; stopWhy = '';
     paint();
     ctrl = new AbortController();
-    const timer = setTimeout(() => { stopWhy = 'slow'; if (ctrl) ctrl.abort(); }, 90000);
+    const timer = setTimeout(() => { stopWhy = 'slow'; if (ctrl) ctrl.abort(); }, 150000);   // thinking runs by default on Sonnet 5.5
     try {
       const images = [];
       for (const f of files) images.push(await R.shrink(f));

@@ -53,7 +53,7 @@ export const SPOTS = {
   notes: { doc: 'procedures', kind: 'note', say: 'anything else for this card' },
 };
 
-const SYSTEM = `You read photos of an OR nurse's own notes (handwritten or typed) about the surgeons she works with, and file each detail onto her surgeon preference cards by calling file_notes once.
+const SYSTEM = `You read photos of an OR nurse's own notes (handwritten or typed) about the surgeons she works with, and file each detail onto her surgeon preference cards. Always answer by calling the file_notes tool exactly once, never in plain text, even when there is nothing to file (then send empty groups).
 
 Patient privacy comes first
 - Never copy anything about a patient: no names, initials, record numbers, dates of birth, ages, room-and-time details tied to a person, or anyone's diagnosis.
@@ -210,7 +210,9 @@ export async function read({ key, images, cards, signal }) {
           'anthropic-dangerous-direct-browser-access': 'true',
         },
         // Room for a long answer: a full card's worth of notes over several pages.
-        body: JSON.stringify({ model, max_tokens: 16000, system: SYSTEM, tools: [TOOL], tool_choice: { type: 'tool', name: TOOL.name }, messages: [{ role: 'user', content }] }),
+        // No tool_choice: Sonnet 5.5 and Opus 5.5 turn down a forced tool (400). The instructions ask
+        // for file_notes, and an answer written as plain JSON is read too (below).
+        body: JSON.stringify({ model, max_tokens: 16000, system: SYSTEM, tools: [TOOL], messages: [{ role: 'user', content }] }),
         signal,
       });
     } catch (e) {
@@ -225,12 +227,22 @@ export async function read({ key, images, cards, signal }) {
       throw fail(whyFailed(res.status, data), res.status + ' ' + clip(err.type, 40) + (err.message ? ': ' + clip(err.message, 140) : ''));
     }
     const stop = data && data.stop_reason;
-    const use = (data && Array.isArray(data.content) ? data.content : []).find(b => b && b.type === 'tool_use' && b.name === TOOL.name);
-    if (use && use.input && typeof use.input === 'object') return stop === 'max_tokens' ? Object.assign({}, use.input, { cut: true }) : use.input;
+    const blocks = data && Array.isArray(data.content) ? data.content : [];
+    const use = blocks.find(b => b && b.type === 'tool_use' && b.name === TOOL.name);
+    let filed = use && use.input && typeof use.input === 'object' ? use.input : null;
+    if (!filed) filed = jsonIn(blocks.filter(b => b && b.type === 'text').map(b => b.text || '').join('\n'));
+    if (filed) return stop === 'max_tokens' ? Object.assign({}, filed, { cut: true }) : filed;
     if (stop === 'max_tokens') throw fail('too-big', 'the answer was cut off');
     throw fail('other', 'no answer' + (stop ? ', ' + clip(stop, 30) : ''));
   }
   throw fail('other', 'no model');
+}
+
+// The answer written out as JSON instead of through the tool: the outermost {...} that parses.
+function jsonIn(text) {
+  const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try { const v = JSON.parse(text.slice(a, b + 1)); return v && typeof v === 'object' && ('groups' in v || 'patient_info' in v) ? v : null; } catch (e) { return null; }
 }
 
 /* ---------- Checking the answer ---------- */
