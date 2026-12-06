@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.24.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -2577,7 +2577,7 @@ function artDetail(name, key) {
     h('h3', { class: 'ia-name' }, name),
     norm(a.name) !== norm(name) ? h('p', { class: 'ia-kind' }, a.name) : null,
     h('p', null, a.desc),
-    h('p', { class: 'hint ia-note' }, icon('info'), 'A drawing, not to scale. Your hospital’s instruments may look a little different.'));
+    h('p', { class: 'hint ia-note' }, icon('info'), 'A simple drawing, not to scale. Your hospital’s instruments may look a little different.'));
 }
 function openArtSheet(name, key) {
   if (!ART.artInfo(key)) return;
@@ -2598,7 +2598,7 @@ function openArtGuide() {
           const a = ART.artInfo(k);
           return h('button', { class: 'ia-cell', type: 'button', onclick: () => one(k) }, artEl(k, a.name), h('span', { class: 'ia-cell-t' }, a.name));
         })))),
-      h('p', { class: 'hint ia-note' }, icon('info'), 'Drawings, not to scale. Your hospital’s instruments may look a little different.'));
+      h('p', { class: 'hint ia-note' }, icon('info'), 'Simple drawings, not to scale. Your hospital’s instruments may look a little different.'));
     top();
   };
   const one = k => {
