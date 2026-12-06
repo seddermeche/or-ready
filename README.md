@@ -41,7 +41,7 @@ It gets its own icon, opens full screen, and works without signal. If Mise OR wa
 
 ## Where the cards are saved
 
-Cards, photos and each card's change history are saved on the phone only, in the browser's storage. Nothing is sent to a server, except a photo you choose to have read with **Read my notes**: that photo goes to Anthropic once to be read, along with your surgeon and card names so each note lands on the right card. Use **Settings → Back up now** to save a backup file, and **Restore** to bring cards to a new phone.
+Cards, photos and each card's change history are saved on the phone only, in the browser's storage. Nothing is sent to a server, except a photo you choose to have read with **Read my notes**: that photo goes to Anthropic once to be read, along with your surgeon and card names so each note lands on the right card. Use **Settings → Back up now** to save a backup file, and **Restore** to bring cards to a new phone. Once a week, if anything changed since the last backup, the home screen shows a **Back up now** reminder: one tap saves the file (keep it in iCloud Drive, Google Drive or email), and **Later** waits 3 days. The first reminder comes a day after the first card. Sample cards don't count.
 
 Never put patient information in Mise OR.
 

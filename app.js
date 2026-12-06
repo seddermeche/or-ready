@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -67,6 +67,7 @@ const state = {
   recents: [],          // procedure ids, newest first
   installDismissed: false,
   lastBackup: null,
+  backupSnooze: null,   // the weekly backup reminder waits until this time after "Later"
   me: '',               // your name or initials, saved with each change you make
   role: 'all',          // procedure cards shown for everyone, the scrub or the circulator
   cases: {},            // 'YYYY-MM-DD' -> [{ id, pid, time, room }], your cases in order
@@ -267,17 +268,18 @@ function shortDate(iso) {
 async function boot() {
   try {
     await store.openDB();
-    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes, readKey] = await Promise.all([
+    const [surgeons, procedures, recents, dismissed, lastBackup, me, role, cases, dayPulls, hospitalNotes, readKey, backupSnooze] = await Promise.all([
       store.getAll('surgeons'), store.getAll('procedures'),
       store.getMeta('recents', []), store.getMeta('installDismissed', false), store.getMeta('lastBackup', null),
       store.getMeta('me', ''), store.getMeta('role', 'all'), store.getMeta('cases', {}), store.getMeta('dayPulls', {}),
-      store.getMeta('hospitalNotes', {}), store.getMeta('readKey', ''),
+      store.getMeta('hospitalNotes', {}), store.getMeta('readKey', ''), store.getMeta('backupSnooze', null),
     ]);
     state.surgeons = new Map(surgeons.map(s => [s.id, s]));
     state.procedures = new Map(procedures.map(p => [p.id, p]));
     state.recents = Array.isArray(recents) ? recents : [];
     state.installDismissed = !!dismissed;
     state.lastBackup = lastBackup;
+    state.backupSnooze = typeof backupSnooze === 'string' ? backupSnooze : null;
     state.me = typeof me === 'string' ? me : '';
     state.role = ['all', 'scrub', 'circ'].includes(role) ? role : 'all';
     state.cases = cases && typeof cases === 'object' && !Array.isArray(cases) ? cases : {};
@@ -606,6 +608,7 @@ function paintHome() {
 
   const q = state.q.trim();
   const kids = banners();
+  kids.push(backupBanner());
   kids.push(installBanner());
   if (!state.ready) kids.push(skeletonList());
   else if (!state.surgeons.size) kids.push(emptyHome());
@@ -712,6 +715,50 @@ function searchResults(q) {
   if (ps.length) out.push(h('section', { class: 'stack' }, h('h2', { class: 'sec-h' }, 'Procedure cards · ' + ps.length), h('div', { class: 'list' }, ps.map(([id, p]) => procRow(id, p, true)))));
   if (fromList) out.push(fromList);
   return out;
+}
+/* ---------- Weekly backup reminder ---------- */
+// Cards live only on this phone. Once a week, if anything changed since the last backup, home asks
+// for a one-tap backup: a file she keeps in iCloud Drive, Google Drive or her email. The first one
+// is asked for a day after her first card. Sample cards don't count. "Later" waits 3 days.
+const DAY_MS = 86400000;
+function backupDue() {
+  if (!state.ready || state.storage !== 'device') return null;
+  const now = Date.now();
+  if (state.backupSnooze && now < Date.parse(state.backupSnooze)) return null;
+  const real = [...state.surgeons.values(), ...state.procedures.values()].filter(d => d && !d.sample);
+  if (!real.length) return null;
+  const since = state.lastBackup ? Date.parse(state.lastBackup) || 0 : 0;
+  const after = iso => (Date.parse(iso || '') || 0) > since;
+  const changes = real.filter(d => after(d.updatedAt || d.createdAt)).length
+    + Object.values(state.hospitalNotes || {}).filter(n => n && after(n.updatedAt)).length;
+  if (!changes) return null;
+  if (state.lastBackup) return now - since >= 7 * DAY_MS ? { changes, days: Math.floor((now - since) / DAY_MS) } : null;
+  const first = Math.min(...real.map(d => Date.parse(d.createdAt || d.updatedAt || '') || now));
+  return now - first >= DAY_MS ? { changes, days: null } : null;
+}
+function backupBanner() {
+  const due = backupDue();
+  if (!due) return null;
+  const cards = [...state.procedures.values()].filter(p => p && !p.sample).length;
+  const saveAgain = h('button', { class: 'btn btn-primary btn-sm', type: 'button', hidden: true, onclick: () => shareBackup(pendingBackup, saveAgain, null) }, icon('download'), 'Save the file');
+  const btn = h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: async () => {
+    await makeBackup(btn, saveAgain, null);
+    if (!saveAgain.hidden) btn.hidden = true;   // the phone wants one more tap to open the menu
+  } }, icon('download'), 'Back up now');
+  const later = h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => {
+    state.backupSnooze = new Date(Date.now() + 3 * DAY_MS).toISOString();
+    store.setMeta('backupSnooze', state.backupSnooze);
+    paintHome();
+  } }, 'Later');
+  const what = cards ? plural(cards, 'card') : 'your surgeons';
+  const text = due.days == null
+    ? 'Your cards are only on this phone. If it’s lost or broken, they’re gone. One tap saves ' + what + ' to a file. Keep it in iCloud Drive, Google Drive or your email.'
+    : 'Your last backup was ' + plural(due.days, 'day') + ' ago, and ' + (due.changes === 1 ? '1 change isn’t' : due.changes + ' changes aren’t') + ' in it. One tap saves a new file. Keep it in iCloud Drive, Google Drive or your email.';
+  return h('div', { class: 'banner banner-backup', role: 'status' }, icon('download'),
+    h('div', { class: 'banner-txt' },
+      h('b', null, due.days == null ? 'Back up your cards' : 'Time for your weekly backup'),
+      h('p', null, text),
+      h('div', { class: 'banner-row' }, btn, saveAgain, later)));
 }
 function installBanner() {
   if (isStandalone() || state.installDismissed || !state.ready) return null;
@@ -4060,7 +4107,7 @@ function openSettings(focusKey) {
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => { if (sheetCtl) sheetCtl.close(true); if (state.view.name !== 'changes') go({ name: 'changes' }); } }, icon('clock'), 'See all recent changes')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Backup'),
-      h('p', null, 'Your cards are saved only on this phone. Back up now and then, and keep the file somewhere safe like iCloud Drive, Google Drive or email, so a new phone can get everything back.'),
+      h('p', null, 'Your cards are saved only on this phone. Back up now and then, and keep the file somewhere safe like iCloud Drive, Google Drive or email, so a new phone can get everything back. Once a week, if anything changed, the home screen reminds you.'),
       status, backupBtn, saveAgain,
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => restoreInput.click() }, icon('upload'), 'Restore from a backup file'),
       restoreInput, restoreConfirm),

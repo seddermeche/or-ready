@@ -294,6 +294,10 @@ h1, h2, h3, p { margin: 0; }
 .banner-update { background: var(--accent-soft); }
 .banner-update > .ic { color: var(--accent); }
 .banner-install { background: var(--surface); border: 1px solid var(--line); }
+.banner-backup { background: var(--accent-soft); }
+.banner-backup > .ic { color: var(--accent); }
+.banner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.banner-row [hidden] { display: none; }
 .banner-install > .ic { color: var(--accent); }
 .callout { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 12px; font-size: 15px; color: var(--ink); }
 .callout > .ic { margin-top: 1px; }
