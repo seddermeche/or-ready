@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.25.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1536,7 +1536,7 @@ function keyForm(onSaved) {
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
   return h('div', { class: 'rd-key' },
-    h('p', { class: 'hint' }, 'Get a key at ', h('a', { href: 'https://platform.claude.com/settings/keys', target: '_blank', rel: 'noopener' }, 'platform.claude.com'), ': sign in, then Settings → API keys → Create key. Add a little credit to the account. The key starts with sk-ant-.'),
+    h('p', { class: 'hint' }, 'Paste your Claude API key. It starts with sk-ant-.'),
     input, err, h('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'read-key-save', onclick: save }, icon('lock'), 'Save the key on this phone'));
 }
 function notesSettings() {
@@ -1549,14 +1549,14 @@ function notesSettings() {
   };
   const allow = h('div', { class: 'rd-key' });
   const paintAllow = () => put(allow, state.aiConsent
-    ? [h('p', { class: 'hint key-line' }, icon('check'), h('span', null, 'You allowed photos to go to Anthropic to be read, on ' + shortDate(state.aiConsent) + '.')),
-      h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'rd-revoke', onclick: async () => { await setAiConsent(false); paintAllow(); toast('Read my notes is off. Nothing will be sent.'); } }, icon('x'), 'Stop sending photos to Anthropic')]
+    ? [h('p', { class: 'hint key-line' }, icon('check'), h('span', null, 'You allowed Read my notes to send photos, on ' + shortDate(state.aiConsent) + '.')),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'rd-revoke', onclick: async () => { await setAiConsent(false); paintAllow(); toast('Read my notes is off. Nothing will be sent.'); } }, icon('x'), 'Stop sending photos')]
     : h('p', { class: 'hint' }, 'Off. It asks before sending anything the next time you use it.'));
   paint();
   paintAllow();
   return h('section', { class: 'group', id: 'set-notes' },
     h('h3', { class: 'group-h' }, 'Read my notes'),
-    h('p', null, 'Take a photo of your own notes and Claude, an AI from Anthropic, reads the handwriting and puts each detail on the right card. You check everything before it saves, and the photo isn’t kept. Each photo costs about 1 to 2 cents on the Anthropic account the key belongs to.'),
+    h('p', null, 'Take a photo of your own notes and each detail goes on the right card. You check everything before it saves, and the photo isn’t kept. Each photo costs about 1 to 2 cents on the account the key belongs to.'),
     allow, box);
 }
 function allSurgeons() { return [...state.surgeons].sort((a, b) => sortKey(a[1].name).localeCompare(sortKey(b[1].name))); }
@@ -1629,7 +1629,7 @@ function openNotesSheet() {
       noteBox(),
       h('section', { class: 'group' },
         h('h3', { class: 'group-h' }, 'One-time setup'),
-        h('p', null, 'Claude, an AI from Anthropic, reads the handwriting. Paste a Claude API key once. It stays on this phone and is never in backups or links.'),
+        h('p', null, 'Paste a Claude API key once. It stays on this phone and is never in backups or links.'),
         keyForm(() => { note = ''; code = ''; phase = 'start'; paint(); })));
     else if (phase === 'start') put(body,
       h('p', { class: 'form-for' }, 'Snap a page of your notes. Each detail goes on the right surgeon’s card.'),
