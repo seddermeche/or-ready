@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.25.0';
+const APP_VERSION = '1.25.1';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1487,7 +1487,7 @@ function openVoiceSheet(sid, pid) {
 const READ_LABELS = { tips: 'Private tips' };
 const READ_ERRORS = {
   key: 'That Claude key didn’t work. Paste it again.',
-  credit: 'The Anthropic account for this key is out of credit. Add credit, then try again.',
+  credit: 'The account for this key is out of credit. Add credit, then try again.',
   busy: 'Claude is busy right now. Try again in a minute.',
   'too-big': 'That was too much at once. Try one page at a time.',
   photo: 'That photo couldn’t be opened. Take it again, or try a screenshot.',
