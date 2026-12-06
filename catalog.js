@@ -182,7 +182,7 @@ export const INSTRUMENTS = tagged([
   ['Deaver retractor', 'gen gyn'], ['Weitlaner', 'any'], ['Gelpi', 'ortho spine gen'], ['Balfour', 'gen gyn uro'],
   ['Bookwalter', 'gen gyn uro vasc'], ['Hohmann retractors', 'ortho'], ['Yankauer suction', 'any'], ['Poole suction', 'gen gyn ob uro vasc'],
   ['Frazier suction', 'ent spine neuro plastics hand'], ['Bovie pencil', 'any'], ['Bipolar', 'any'],
-  ['LigaSure', 'gen lap gyn uro ent thoracic'], ['Harmonic', 'gen lap gyn ent'], ['Needle driver', 'any'], ['Ring forceps', 'any'],
+  ['LigaSure', 'gen lap gyn uro ent thoracic'], ['Harmonic', 'gen lap gyn ent'], ['Needle driver', 'any'], ['Ring forceps', 'any'], ['Towel clips', 'any'],
   ['30° laparoscope', 'lap'], ['Trocars', 'lap'], ['Veress needle', 'lap'], ['Maryland dissector', 'lap'], ['Atraumatic graspers', 'lap'],
   ['Clip applier', 'lap gen'], ['Endoscopic stapler', 'lap gen thoracic'], ['Suction irrigator', 'lap'], ['Specimen retrieval bag', 'lap thoracic'],
   ['Wound protector', 'gen lap'], ['Liver retractor (Nathanson)', 'gen lap'], ['Calibration bougie', 'gen lap'], ['Uterine manipulator', 'gyn lap'],

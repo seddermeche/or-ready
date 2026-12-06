@@ -61,6 +61,41 @@ const A = {
     desc: 'Ring handles with short, strong jaws that lock to hold a suture needle.',
     d: '<circle cx="-5.5" cy="22" r="4.8"/><circle cx="5.5" cy="22" r="4.8"/><path d="M-2.8 18 L-1.7 -3 M2.8 18 L1.7 -3"/><path d="M-2.4 13 L2.4 13 M-2.2 10 L2.2 10"/><rect x="-2.3" y="-7.5" width="4.6" height="4.6" rx="0.8"/><path d="M-2 -7.5 L-1.7 -17 Q0 -19.8 1.7 -17 L2 -7.5"/><path d="M-1.6 -10 L1.6 -14 M-1.6 -14 L1.6 -10"/>',
   },
+  'towel-clip': {
+    name: 'Towel clip (Backhaus)',
+    desc: 'Small clamp with curved, sharp points that meet, for holding drapes in place. Count them: they’re easy to lose in the drapes.',
+    d: '<circle cx="-5.5" cy="22" r="4.8"/><circle cx="5.5" cy="22" r="4.8"/><path d="M-2.8 18 L-1.3 2 M2.8 18 L1.3 2"/><path d="M-2.3 13 L2.3 13 M-2.1 10 L2.1 10"/><rect x="-2" y="-2.5" width="4" height="4.5" rx="0.8"/><path d="M-1.8 -2.2 Q-11 -8.6 -8.8 -16.6 Q-6.8 -23.6 0.2 -22.4 Q1.6 -22 1.2 -20.4 Q-1.8 -21.2 -4.6 -19.6 Q-8.2 -15.6 -5.6 -9.4 Q-4 -5.4 -0.2 -2.6 Z"/><path d="M 1.8 -2.2 Q 11 -8.6 8.8 -16.6 Q 6.8 -23.6 -0.2 -22.4 Q -1.6 -22 -1.2 -20.4 Q 1.8 -21.2 4.6 -19.6 Q 8.2 -15.6 5.6 -9.4 Q 4 -5.4 0.2 -2.6 Z"/>',
+  },
+  'sponge-forceps': {
+    name: 'Sponge forceps (ring forceps)',
+    desc: 'Long ring-handled forceps with oval, open jaws. Holds a folded sponge for the skin prep (a sponge stick) or for blotting deep in a wound. Sponges on a stick are counted.',
+    d: '<circle cx="-5.5" cy="24.5" r="4.6"/><circle cx="5.5" cy="24.5" r="4.6"/><path d="M-2.8 20.6 L-1.3 -1 M2.8 20.6 L1.3 -1"/><path d="M-2.3 15 L2.3 15 M-2.1 12 L2.1 12"/><rect x="-2" y="-5.5" width="4" height="4.5" rx="0.8"/><path d="M-1.2 -5.5 L-1.4 -16.5 M1.2 -5.5 L1.4 -16.5"/><path d="M0 -29 Q-4.6 -29 -5.2 -23.4 Q-5.4 -18.4 -1.4 -16.5 M0 -29 Q4.6 -29 5.2 -23.4 Q5.4 -18.4 1.4 -16.5"/><path d="M0 -26.6 Q-2.6 -26.4 -2.8 -23 Q-2.8 -20 0 -19.4 Q2.8 -20 2.8 -23 Q2.6 -26.4 0 -26.6 M0 -26.6 L0 -19.4"/>',
+  },
+  'vascular-clamp': {
+    name: 'Vascular clamp (Satinsky, DeBakey)',
+    desc: 'Angled clamp with gentle, non-crushing teeth, to stop blood flow in a vessel without damaging it. A Satinsky can clamp just the side of a vessel.',
+    d: '<circle cx="-5.5" cy="23" r="4.8"/><circle cx="5.5" cy="23" r="4.8"/><path d="M-2.8 19 L-1.3 -1 M2.8 19 L1.3 -1"/><path d="M-2.3 14 L2.3 14 M-2.1 11 L2.1 11"/><rect x="-2" y="-5.5" width="4" height="4.5" rx="0.8"/><path d="M-0.8 -5.5 L-0.8 -11 Q-0.8 -14 -3.6 -16.4 Q-8.6 -20.4 -6 -25.6 Q-3.4 -29.4 1.6 -26.4"/><path d="M0.8 -5.5 L0.8 -11.4 Q0.8 -15.2 -2.2 -17.8 Q-6.4 -21.2 -4.4 -24.8 Q-2.6 -27.6 1.2 -25.2"/>',
+  },
+  tenaculum: {
+    name: 'Tenaculum (single-tooth)',
+    desc: 'Long clamp with sharp, hooked tips, for grasping and steadying the cervix.',
+    d: '<circle cx="-5.5" cy="24" r="4.6"/><circle cx="5.5" cy="24" r="4.6"/><path d="M-2.8 20 L-1.2 -1 M2.8 20 L1.2 -1"/><path d="M-2.3 15 L2.3 15 M-2.1 12 L2.1 12"/><rect x="-2" y="-5.5" width="4" height="4.5" rx="0.8"/><path d="M-1 -5.5 L-1.4 -25 Q-1.4 -28.6 1.8 -27.6"/><path d="M1 -5.5 L1.4 -25 Q1.4 -28.6 -1.8 -27.6"/>',
+  },
+  'bone-clamp': {
+    name: 'Bone reduction clamp (Weber)',
+    desc: 'Big clamp with pointed jaws that squeeze broken bone pieces back together and hold them while plates or screws go in.',
+    d: '<path d="M-2 4 L-5.6 26 M2 4 L5.6 26"/><path d="M-4.6 19 L4.6 19"/><rect x="-2.6" y="-1" width="5.2" height="5.4" rx="1"/><path d="M-2.4 -0.6 Q-14.6 -8.8 -11 -19.6 Q-8.4 -27.4 0.2 -26.6 Q2 -26.2 1.6 -24.2 Q-2.6 -25 -6.6 -22.4 Q-10.6 -18 -7.6 -10.6 Q-5.6 -5 -0.4 -1.2 Z"/><path d="M 2.4 -0.6 Q 14.6 -8.8 11 -19.6 Q 8.4 -27.4 -0.2 -26.6 Q -2 -26.2 -1.6 -24.2 Q 2.6 -25 6.6 -22.4 Q 10.6 -18 7.6 -10.6 Q 5.6 -5 0.4 -1.2 Z"/>',
+  },
+  speculum: {
+    name: 'Vaginal speculum (Graves)',
+    desc: 'Opens the vagina so the cervix can be seen, for D&Cs, hysteroscopy and the prep. A weighted speculum holds the back wall down with a weight instead.',
+    d: '<path d="M-0.8 5 L-5.4 -21.4 Q-5.8 -26.4 -1.6 -25.8 L1.2 5 Z"/><path d="M1.8 5 L4.8 -22.4 Q6.8 -26.4 8.6 -22.6 L3.8 5 Z"/><path d="M-1.6 3.2 L11.6 21.8 Q13.4 24 15.4 22.2 Q17 20.4 15.2 18.4 L2.8 1.6 Z"/><path d="M3.8 4 L4.6 12.6"/><circle cx="2.4" cy="6.4" r="1.3"/>',
+  },
+  dilators: {
+    name: 'Dilators (Hegar, Pratt)',
+    desc: 'Smooth metal rods in rising sizes, to open the cervix a little at a time. Urology uses sounds and dilators the same way. Keep them in size order.',
+    d: '<rect x="-7.4" y="-26" width="2.4" height="50" rx="1.2"/><rect x="-2.4" y="-25" width="3.4" height="49" rx="1.7"/><rect x="3.2" y="-24" width="4.6" height="48" rx="2.3"/><path d="M-7.4 0 h2.4 M-2.4 0 h3.4 M3.2 0 h4.6"/>',
+  },
   blade10: {
     name: '#10 blade',
     desc: 'Large curved belly for long skin incisions. Fits a #3 handle (the bigger #20-series blades fit a #4).',
@@ -95,6 +130,11 @@ const A = {
     name: 'Suction tip (Yankauer, Frazier)',
     desc: 'Yankauer: wide bulb tip for clearing the field. Frazier: thin tip with a thumb hole for fine work.',
     d: '<path d="M-2.2 28 L-2.2 4 Q-2.2 -2 1 -8 L3.6 -21 M2.2 28 L2.2 4 Q2.2 -0.5 4.4 -5 L7 -20.4"/><circle cx="6" cy="-23.6" r="3.2"/><path d="M-2.2 16 h4.4 M-2.2 19.5 h4.4 M-2.2 23 h4.4"/>',
+  },
+  'bulb-syringe': {
+    name: 'Bulb syringe',
+    desc: 'Squeeze bulb with a long tip, for irrigating the wound, and for suctioning a newborn’s mouth and nose at a C-section.',
+    d: '<path d="M-7 14 Q-9.5 26 0 27 Q9.5 26 7 14 Q6 6.4 2.2 4.6 L-2.2 4.6 Q-6 6.4 -7 14 Z"/><path d="M-2.2 4.6 L-1.1 -26 Q0 -27.6 1.1 -26 L2.2 4.6 Z"/><path d="M-2.6 2.4 h5.2"/>',
   },
   bovie: {
     name: 'Bovie pencil',
@@ -151,15 +191,29 @@ const A = {
     desc: 'A fine hook to lift skin edges without crushing them.',
     d: '<path d="M-1.6 28 L-1.6 2 M1.6 28 L1.6 2 M-1.6 28 Q0 29.6 1.6 28 M-1.6 2 L1.6 2"/><path d="M0 2 L0 -22 Q0 -27 4 -27 Q6.2 -27 6.2 -24.6"/><path d="M-1.6 14 h3.2 M-1.6 17 h3.2 M-1.6 20 h3.2"/>',
   },
+  marker: {
+    name: 'Marking pen and ruler',
+    desc: 'Sterile skin marker and paper ruler, for drawing the incision before the cut. Mark first, then the time out confirms the site.',
+    d: '<path d="M-6.6 -12 L-6.6 22 Q-6.6 25 -4.1 25 Q-1.6 25 -1.6 22 L-1.6 -12 Z"/><path d="M-6.6 -12 L-5.1 -20 L-3.1 -20 L-1.6 -12 Z"/><path d="M-4.7 -20 L-4.1 -24.8 L-3.5 -20"/><path d="M-1.6 15 L0 15 L0 3"/><rect x="2.4" y="-25" width="6.6" height="50" rx="0.8"/><path d="M2.4 -21 h3 M2.4 -17 h1.8 M2.4 -13 h3 M2.4 -9 h1.8 M2.4 -5 h3 M2.4 -1 h1.8 M2.4 3 h3 M2.4 7 h1.8 M2.4 11 h3 M2.4 15 h1.8 M2.4 19 h3"/>',
+  },
 };
 
 // Name on the card → which drawing. First match wins; anything else gets no picture rather than a wrong one.
 const RULES = [
+  [/satinsky|vascular clamp|aortic clamp|bulldog|debakey clamp|cooley|glover|herrick|fogarty clamp|potts clamp/, 'vascular-clamp'],
+  [/tenaculum|single[\s-]?tooth/, 'tenaculum'],
+  [/reduction clamp|bone clamp|bone[\s-]holding|\bweber\b|verbrugge|lowman|\blane (clamp|bone)|\bkern\b/, 'bone-clamp'],
+  [/^(?!.*\b(lid|eye|ear|nasal|killian|vienna|eyelid)\b).*(speculum|specula\b|graves|pederson|auvard)/, 'speculum'],
+  [/\bdilators?\b|\bhegar|\bpratt\b|\bhank\b|uterine sound|van buren|\bsounds\b/, 'dilators'],
+  [/towel (clip|clamp)|backhaus|\bjones clamp/, 'towel-clip'],
+  [/sponge (stick|forceps|holder)|ring forceps|foerster|forester/, 'sponge-forceps'],
+  [/bulb syringe|asepto|irrigation syringe|toomey/, 'bulb-syringe'],
+  [/marking pen|skin marker|surgical marker|\bmarker\b/, 'marker'],
   [/\bmayo\b.*scissor|scissor.*\bmayo\b/, 'scissors-mayo'],
   [/\b(iris|tenotomy|potts|stevens|westcott|castroviejo scissor)/, 'scissors-fine'],
   [/scissor|\bmetz/, 'scissors'],
   [/needle (driver|holder)|mayo-hegar|castroviejo/, 'needle-driver'],
-  [/\bkocher/, 'kocher'],
+  [/\bkocher|\bochsner/, 'kocher'],
   [/\ballis\b/, 'allis'],
   [/\bbabcock/, 'babcock'],
   [/right[\s-]?angle|\bmixter/, 'right-angle'],
@@ -245,3 +299,19 @@ export function artSvg(key, label) {
     '<g class="ia-marks">' + marks + '</g></g></svg>';
 }
 export const ART_KEYS = Object.keys(A);
+// The guide, the way the OR works: the basics every case uses, then each specialty's extras.
+const GROUP_LIST = [
+  ['Every case', 'The basic set. Almost every open case starts with these.', ['blade10', 'blade15', 'bovie', 'adson', 'forceps', 'scissors', 'scissors-mayo', 'clamp', 'needle-driver', 'retractor', 'suction', 'towel-clip', 'sponge-forceps', 'marker']],
+  ['General surgery', 'Extras for open belly cases.', ['kocher', 'allis', 'babcock', 'right-angle', 'retractor-wide', 'self-retainer', 'stapler']],
+  ['Laparoscopy', 'Extras for lap and robotic cases.', ['scope', 'trocar', 'lap', 'stapler', 'blade11']],
+  ['Ortho', 'Extras for bones and joints.', ['power', 'mallet', 'bone-clamp', 'rongeur', 'elevator', 'curette', 'retractor-wide']],
+  ['Spine and neuro', 'Extras for the spine and brain.', ['rongeur', 'elevator', 'curette', 'power', 'self-retainer', 'scissors-fine']],
+  ['OB and GYN', 'Extras for C-sections, D&Cs and the uterus.', ['speculum', 'tenaculum', 'dilators', 'curette', 'bulb-syringe', 'retractor-wide']],
+  ['Vascular and heart', 'Extras for vessels and the chest.', ['vascular-clamp', 'scissors-fine', 'right-angle', 'self-retainer', 'power']],
+  ['Plastics, hand and ENT', 'Extras for small, fine work.', ['blade15', 'scissors-fine', 'hook', 'adson', 'marker', 'elevator']],
+];
+export const ART_GROUPS = (() => {
+  const used = new Set(GROUP_LIST.flatMap(g => g[2]));
+  const rest = ART_KEYS.filter(k => !used.has(k));
+  return GROUP_LIST.concat(rest.length ? [['More', '', rest]] : []).map(([title, note, keys]) => ({ title, note, keys: keys.filter(k => A[k]) }));
+})();

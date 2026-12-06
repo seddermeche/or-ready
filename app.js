@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.22.0';
+const APP_VERSION = '1.23.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -2588,12 +2588,16 @@ function openArtGuide() {
   const body = h('div', { class: 'form' });
   const top = () => { const sb = $('#sheet-body'); if (sb) sb.scrollTop = 0; };
   const grid = () => {
+    // The basics every case uses first, then each specialty's extras.
     put(body,
-      h('p', null, 'Tap a picture to see what it’s for.'),
-      h('div', { class: 'ia-grid' }, ART.ART_KEYS.map(k => {
-        const a = ART.artInfo(k);
-        return h('button', { class: 'ia-cell', type: 'button', onclick: () => one(k) }, artEl(k, a.name), h('span', { class: 'ia-cell-t' }, a.name));
-      })),
+      h('p', null, 'Every case starts with the same basic set. Each specialty adds a few extras. Tap a picture to see what it’s for.'),
+      ART.ART_GROUPS.map(g => h('section', { class: 'ia-group' },
+        h('h3', { class: 'ia-group-h' }, g.title, h('span', null, ' · ' + g.keys.length)),
+        g.note ? h('p', { class: 'hint' }, g.note) : null,
+        h('div', { class: 'ia-grid' }, g.keys.map(k => {
+          const a = ART.artInfo(k);
+          return h('button', { class: 'ia-cell', type: 'button', onclick: () => one(k) }, artEl(k, a.name), h('span', { class: 'ia-cell-t' }, a.name));
+        })))),
       h('p', { class: 'hint ia-note' }, icon('info'), 'Drawings, not to scale. Your hospital’s instruments may look a little different.'));
     top();
   };
