@@ -553,6 +553,11 @@ textarea.input { resize: vertical; min-height: 84px; }
 .pd-ph img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #F1F4F9; border-radius: 3pt; }
 .pd-ph-cap { margin-top: 3pt; font-size: 8.5pt; font-weight: 700; color: #48546F; text-align: center; }
 .pd-ph img[data-missing] { visibility: hidden; }
+.pd-qr { display: flex; align-items: center; gap: 6pt; margin-top: 14pt; break-inside: avoid; page-break-inside: avoid; }
+.pd-qr-img { flex: none; display: block; }
+.pd-qr-txt { min-width: 0; display: flex; flex-direction: column; gap: 4pt; color: #48546F; }
+.pd-qr-h { font-family: var(--font-display); font-size: 13pt; font-weight: 800; color: #0E1A33; }
+.pd-qr-small { font-size: 8.5pt; color: #5E6A84; }
 .pd-foot { margin-top: 16pt; padding-top: 6pt; border-top: .75pt solid #D6DCE7; font-size: 8pt; color: #5E6A84; }
 
 @media print {

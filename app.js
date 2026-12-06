@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.17.1';
+const APP_VERSION = '1.18.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1753,11 +1753,29 @@ function loadQR() {
 // Dark squares on white with a quiet border, sized to the screen by CSS. The link's address goes in
 // as text and the code as capital letters and digits, which QR codes store more tightly.
 // prefix is the address up to the code: …/#c/ for a card, …/#l/ for a day's cases.
-function qrSvg(qrcode, prefix, code) {
-  const qr = qrcode(0, 'L');
+function makeQR(qrcode, prefix, code, level) {
+  const qr = qrcode(0, level || 'L');
   qr.addData(prefix, 'Byte');
-  if (/^[A-Z0-9]+$/.test(code)) qr.addData(code, 'Alphanumeric'); else qr.addData(code, 'Byte');
+  if (code && /^[A-Z0-9]+$/.test(code)) qr.addData(code, 'Alphanumeric'); else if (code) qr.addData(code, 'Byte');
   qr.make();
+  return qr;
+}
+// The QR code at the end of a printed card: rows of '0'/'1'. The same link as Share card, without
+// your name, since paper gets left around. Extra error correction where it fits, for laminated cards.
+// A card too long for a code a phone can read off paper gets a code that opens the app instead.
+const PRINT_QR_MAX = 125;   // squares across, at most (version 27)
+async function printQR(p, s) {
+  const qrcode = await loadQR();
+  const cells = qr => { const n = qr.getModuleCount(), out = []; for (let r = 0; r < n; r++) { let row = ''; for (let c = 0; c < n; c++) row += qr.isDark(r, c) ? '1' : '0'; out.push(row); } return out; };
+  const fits = (prefix, code, level) => { try { const qr = makeQR(qrcode, prefix, code, level); return qr.getModuleCount() <= PRINT_QR_MAX ? qr : null; } catch (e) { return null; } };
+  let code = '';
+  try { code = await SH.encode(SH.packCard(p, s, '')); } catch (e) { /* the app's own link instead */ }
+  const card = code && (fits(shareBase() + '#c/', code, 'M') || fits(shareBase() + '#c/', code, 'L'));
+  if (card) return { kind: 'card', cells: cells(card) };
+  return { kind: 'app', cells: cells(makeQR(qrcode, shareBase(), '', 'M')) };
+}
+function qrSvg(qrcode, prefix, code) {
+  const qr = makeQR(qrcode, prefix, code, 'L');
   const n = qr.getModuleCount(), q = 4, size = n + q * 2;
   let d = '';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += 'M' + (c + q) + ' ' + (r + q) + 'h1v1h-1z';
@@ -3914,9 +3932,20 @@ function openPrintSheet(pid) {
   const shareFirst = isIOS() && isStandalone() && !!navigator.canShare;
   const name = P.pdfName(m);
   let pdfFile = null, pdfJob = null, closed = false;
+  // The QR code is made on the phone, with no signal needed; the page is redrawn once it's ready.
+  const p = state.procedures.get(pid);
+  const qrReady = printQR(p, state.surgeons.get(p.surgeonId) || {})
+    .then(qr => {
+      m.qr = qr;
+      if (closed) return;
+      put(page, P.renderPrintDoc(m, h, photoImg));
+      fillPrintRoot(m);
+      fit();
+    })
+    .catch(() => { /* the card prints without it */ });
   const makePdf = () => {
     if (!pdfJob) {
-      pdfJob = P.buildPdf(m, photoForPdf).then(blob => (pdfFile = new File([blob], name, { type: 'application/pdf' })));
+      pdfJob = qrReady.then(() => P.buildPdf(m, photoForPdf)).then(blob => (pdfFile = new File([blob], name, { type: 'application/pdf' })));
       pdfJob.catch(() => { pdfJob = null; });
     }
     return pdfJob;
@@ -3952,6 +3981,8 @@ function openPrintSheet(pid) {
   again.addEventListener('click', () => { status.textContent = ''; if (pdfFile) share(pdfFile); });
   printBtn.addEventListener('click', async () => {
     if (shareFirst) { deliver(); return; }
+    await qrReady;
+    if (closed) return;
     const pending = photosPending($('#print-root'));
     if (pending.length) {
       busy(true, 'Loading photos…');
@@ -3981,6 +4012,7 @@ function openPrintSheet(pid) {
         ? 'Tap Print, then tap Print again in the menu that opens. You can also save the PDF to Files or send it by email.'
         : 'Prints on regular letter-size paper. Save as PDF makes a file you can email, text or print later.'),
       h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips, small talk (hobbies, food, pets), case check-ins and time-out rating.'),
+      h('p', { class: 'print-private' }, icon('qr'), 'The QR code at the end lets another nurse scan the paper card into her own OR Ready. Your name isn’t in it.'),
       h('div', { class: 'print-actions' }, printBtn, pdfBtn),
       again, status),
     h('section', { class: 'group' },

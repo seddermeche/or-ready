@@ -2,6 +2,7 @@
 // The same content goes to the browser's print and to a PDF (made with jsPDF),
 // so it also prints from the iPhone home-screen app through the share menu.
 // Private things (temper face, private tips, time-out rating) are never printed.
+// A QR code at the end lets another nurse scan the paper card into her own OR Ready.
 
 import { lines } from './smart.js';
 
@@ -81,6 +82,35 @@ export function pdfName(m) { return fileBase(m) + '.pdf'; }
 
 const FOOT = 'Made with OR Ready. Always check it against your hospital’s own card. Never add patient information.';
 
+/* ---------- The QR code on the paper ---------- */
+// The app adds m.qr = { cells: ['0110…', …], kind: 'card' | 'app' } once the code is made.
+// 'card' opens this card in another nurse's OR Ready (the same link as Share card, without the
+// sender's name); 'app' just opens OR Ready, for a card too long for one code.
+const QR_TEXT = {
+  card: ['Get this card on your phone', 'Point your phone camera at the code. It opens this card in OR Ready, free, with no sign-up.'],
+  app: ['Get OR Ready', 'Point your phone camera at the code to get OR Ready, free, with no sign-up. This card is too long for one code, so ask for the link to get the card itself.'],
+};
+const QR_SMALL = 'Only the clinical card is in the code: no temper face, private tips, photos or names.';
+// Width in points, with the white border: big enough for a phone camera to read off paper.
+export function qrPoints(cells) { return Math.min(216, Math.max(108, (cells.length + 8) * 1.6)); }
+export function qrSvg(cells) {
+  const n = cells.length, q = 4, size = n + q * 2;
+  let d = '';
+  cells.forEach((row, r) => { for (let c = 0; c < n; c++) if (row[c] === '1') d += 'M' + (c + q) + ' ' + (r + q) + 'h1v1h-1z'; });
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + ' ' + size + '" shape-rendering="crispEdges">' +
+    '<rect width="' + size + '" height="' + size + '" fill="#fff"/><path d="' + d + '" fill="#0E1A33"/></svg>';
+}
+function qrBlock(m, h) {
+  const [title, text] = QR_TEXT[m.qr.kind] || QR_TEXT.card;
+  const pt = qrPoints(m.qr.cells);
+  return h('section', { class: 'pd-qr' },
+    h('img', { class: 'pd-qr-img', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qrSvg(m.qr.cells)), alt: 'QR code: ' + title, style: 'width:' + pt + 'pt;height:' + pt + 'pt' }),
+    h('div', { class: 'pd-qr-txt' },
+      h('p', { class: 'pd-qr-h' }, title),
+      h('p', null, text),
+      m.qr.kind === 'card' ? h('p', { class: 'pd-qr-small' }, QR_SMALL) : null));
+}
+
 /* ---------- The page, as HTML (the preview, and what the browser prints) ---------- */
 // h = the app's element helper; photoImg(id, alt) returns an <img> that loads the photo.
 export function renderPrintDoc(m, h, photoImg) {
@@ -109,6 +139,7 @@ export function renderPrintDoc(m, h, photoImg) {
       h('div', { class: 'pd-ph-grid' }, m.photos.map((ph, i) => h('div', { class: 'pd-ph' },
         photoImg(ph.id, ph.label || 'Setup photo ' + (i + 1)),
         ph.label ? h('p', { class: 'pd-ph-cap' }, ph.label) : null)))) : null,
+    m.qr ? qrBlock(m, h) : null,
     h('footer', { class: 'pd-foot' }, FOOT));
 }
 
@@ -305,6 +336,44 @@ export async function buildPdf(m, getPhoto) {
       });
       y += rowH + gap + 6;
     }
+  }
+
+  // The QR code, drawn as squares so it stays sharp at any printer's resolution.
+  if (m.qr) {
+    const [title, text] = QR_TEXT[m.qr.kind] || QR_TEXT.card;
+    const cells = m.qr.cells, n = cells.length;
+    const size = qrPoints(cells), unit = size / (n + 8), x0 = M + 4 * unit;
+    ensure(size + 12);
+    y += 6;
+    doc.setFillColor(INK[0], INK[1], INK[2]);
+    // Runs of dark squares in each row, then thin strips where a row's dark squares touch the next
+    // row's: without them, PDF viewers can show hairline gaps that a phone camera trips over.
+    const fillRuns = (dark, draw) => {
+      for (let c = 0; c < n; c++) {
+        if (!dark(c)) continue;
+        let end = c;
+        while (end + 1 < n && dark(end + 1)) end++;
+        draw(c, end - c + 1);
+        c = end;
+      }
+    };
+    const seam = Math.min(0.4, unit / 4);
+    cells.forEach((row, r) => {
+      fillRuns(c => row[c] === '1', (c, w) => doc.rect(x0 + c * unit, y + (r + 4) * unit, w * unit, unit, 'F'));
+      if (r + 1 < n) fillRuns(c => row[c] === '1' && cells[r + 1][c] === '1', (c, w) => doc.rect(x0 + c * unit, y + (r + 5) * unit - seam, w * unit, 2 * seam, 'F'));
+    });
+    const tx = M + size + 6, tw = CW - size - 6;
+    let ty = y + 4 * unit;
+    font('bold', 13, INK);
+    const head = wrap(title, tw);
+    put(head, tx, ty);
+    ty += head.length * lh(13) + 3;
+    font('normal', 10.5, GRAY);
+    const body = wrap(text, tw);
+    put(body, tx, ty);
+    ty += body.length * lh(10.5) + 5;
+    if (m.qr.kind === 'card') { font('normal', 8.5, LIGHT); put(wrap(QR_SMALL, tw), tx, ty); }
+    y += size;
   }
 
   font('normal', 8.5, LIGHT);
