@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.25.1';
+const APP_VERSION = '1.25.2';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -1486,13 +1486,13 @@ function openVoiceSheet(sid, pid) {
 // rest on the cards with the change history, the same as Say what changed. The photo isn't kept.
 const READ_LABELS = { tips: 'Private tips' };
 const READ_ERRORS = {
-  key: 'That Claude key didn’t work. Paste it again.',
+  key: 'That key didn’t work. Paste it again.',
   credit: 'The account for this key is out of credit. Add credit, then try again.',
-  busy: 'Claude is busy right now. Try again in a minute.',
+  busy: 'Reading is busy right now. Try again in a minute.',
   'too-big': 'That was too much at once. Try one page at a time.',
   photo: 'That photo couldn’t be opened. Take it again, or try a screenshot.',
   offline: 'Reading needs signal. Try again when you’re connected.',
-  network: 'Couldn’t reach Claude. Check your signal and try again.',
+  network: 'Couldn’t connect. Check your signal and try again.',
   slow: 'That took too long. Check your signal and try again.',
   other: 'Something went wrong reading that. Try again.',
 };
@@ -1525,27 +1525,27 @@ async function setReadKey(v) {
   if (state.storage === 'device') { try { await store.setMeta('readKey', v); } catch (e) { /* kept for this visit */ } }
 }
 function keyForm(onSaved) {
-  const input = hushInput(h('input', { class: 'input', type: 'password', id: 'read-key', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'sk-ant-…', 'aria-label': 'Claude API key' }));
+  const input = hushInput(h('input', { class: 'input', type: 'password', id: 'read-key', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'sk-ant-…', 'aria-label': 'Key' }));
   const err = h('p', { class: 'err', role: 'alert', hidden: true });
   const save = async () => {
     const v = input.value.trim();
-    if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v)) { err.textContent = 'That doesn’t look like a Claude key. It starts with sk-ant-.'; err.hidden = false; input.focus(); return; }
+    if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v)) { err.textContent = 'That doesn’t look like a key. It starts with sk-ant-.'; err.hidden = false; input.focus(); return; }
     err.hidden = true;
     await setReadKey(v);
     onSaved();
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
   return h('div', { class: 'rd-key' },
-    h('p', { class: 'hint' }, 'Paste your Claude API key. It starts with sk-ant-.'),
+    h('p', { class: 'hint' }, 'Paste your key. It starts with sk-ant-.'),
     input, err, h('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'read-key-save', onclick: save }, icon('lock'), 'Save the key on this phone'));
 }
 function notesSettings() {
   const box = h('div', { class: 'rd-key' });
   const paint = () => {
     if (state.readKey) put(box,
-      h('p', { class: 'hint key-line' }, icon('lock'), h('span', null, 'Claude key saved on this phone, ending ', h('b', null, state.readKey.slice(-4)), '. It’s never in backups or links.')),
+      h('p', { class: 'hint key-line' }, icon('lock'), h('span', null, 'Key saved on this phone, ending ', h('b', null, state.readKey.slice(-4)), '. It’s never in backups or links.')),
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'read-key-remove', onclick: async () => { await setReadKey(''); paint(); toast('Key removed from this phone'); } }, icon('trash'), 'Remove the key'));
-    else put(box, h('p', { class: 'hint' }, 'To turn it on, paste a Claude API key once.'), keyForm(() => { paint(); toast('Key saved on this phone'); }));
+    else put(box, h('p', { class: 'hint' }, 'To turn it on, paste your key once.'), keyForm(() => { paint(); toast('Key saved on this phone'); }));
   };
   const allow = h('div', { class: 'rd-key' });
   const paintAllow = () => put(allow, state.aiConsent
@@ -1629,14 +1629,14 @@ function openNotesSheet() {
       noteBox(),
       h('section', { class: 'group' },
         h('h3', { class: 'group-h' }, 'One-time setup'),
-        h('p', null, 'Paste a Claude API key once. It stays on this phone and is never in backups or links.'),
+        h('p', null, 'Paste your key once. It stays on this phone and is never in backups or links.'),
         keyForm(() => { note = ''; code = ''; phase = 'start'; paint(); })));
     else if (phase === 'start') put(body,
       h('p', { class: 'form-for' }, 'Snap a page of your notes. Each detail goes on the right surgeon’s card.'),
       noteBox(),
       photoBtn('btn btn-pink btn-block rd-go', 'Take a photo of your notes', 'read-go'),
       callout('warn', 'No patient, no photo.', 'Only your own notes about surgeons. No patient names, stickers or paperwork.'),
-      h('p', { class: 'hint' }, 'Claude reads it and you check it. Nothing changes until you tap Save, and the photo isn’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
+      h('p', { class: 'hint' }, 'It reads your notes and you check them. Nothing changes until you tap Save, and the photo isn’t kept. Up to ' + R.MAX_PHOTOS + ' pages at a time.'),
       picker);
     else if (phase === 'reading') put(body,
       h('div', { class: 'rd-shots' }, shots.map(u => h('img', { src: u, alt: '' }))),
