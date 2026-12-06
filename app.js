@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.27.0';
+const APP_VERSION = '1.27.1';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -999,10 +999,10 @@ function quickLook(p, s) {
     ['Gloves', cut([gloveText(s.gloveSize), s.gloveNotes].filter(Boolean).join(', '), 60)],
     ['Position', cut(p.positioning, 60)],
     ['Prep', cut(p.prep, 40)],
-    ['Robot', cut(p.robot, 30)],
-    ['Trays', few(lines(p.trays).map(x => cut(x, 30)), 2)],
     ['Key items', few(lines(p.instruments).map(x => cut(x, 28)), 3)],
+    ['Sutures', few(lines(p.sutures).map(x => cut(x, 28)), 3)],
     ['Implants', cut([p.vendor, p.system].filter(Boolean).join(' '), 50)],
+    ['Robot', cut(p.robot, 30)],
   ].filter(r => r[1]).slice(0, 6);
   if (rows.length < 2) return null;
   return h('section', { class: 'quick-look', 'aria-label': 'Quick look' },
