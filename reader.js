@@ -297,6 +297,15 @@ function fit(c) {
   if (spot.kind === 'note' && op === 'set') op = 'add';
   return { doc: spot.doc, field: c.field, op, value, check: c.check === true };
 }
+// A line the nurse typed or fixed herself, checked the same way as the ones read from a photo.
+// Returns { change } when it fits, { patient: true } for patient details, { bad: true } otherwise.
+export function fitTyped(field, op, value) {
+  const n = fit({ field, op, value });
+  if (n === PATIENT) return { patient: true };
+  if (!n) return { bad: true };
+  n.check = false;
+  return { change: n };
+}
 // What Claude filed, checked against the refs it was given. Groups about the same surgeon and card
 // are put together. Returns { patient, unreadable, groups: [{ sid, sname, pid, pname, changes }], unsure }.
 export function parseReply(input, refs, docs) {

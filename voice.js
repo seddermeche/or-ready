@@ -27,13 +27,16 @@ export function clean(text) {
   return t.replace(/\s+/g, ' ').trim();
 }
 
-// Whole-word position of `word` in `text` (both already lower case), or -1.
+// Whole-word position of `word` in `text` (both already lower case), or -1. A size or code joined
+// by "-", "/" or "." is one word: "0 vicryl" isn't in "2-0 vicryl", nor "ct" in "ct-1".
 function findWord(text, word) {
   const t = String(text || '').toLowerCase(), w = String(word || '').toLowerCase();
   if (!w) return -1;
+  const an = c => !!c && /[a-z0-9]/.test(c);
   for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) {
     const before = i ? t[i - 1] : '', after = t[i + w.length] || '';
-    if (!/[a-z0-9#]/.test(before) && !/[a-z0-9]/.test(after)) return i;
+    const joined = (/[-/.]/.test(before) && an(t[i - 2]) && an(w[0])) || (/[-/.]/.test(after) && an(t[i + w.length + 1]) && an(w[w.length - 1]));
+    if (!/[a-z0-9#]/.test(before) && !/[a-z0-9]/.test(after) && !joined) return i;
   }
   return -1;
 }

@@ -821,7 +821,12 @@ html.locked { overscroll-behavior: none; }
 .rd-need .ic { flex: none; width: 16px; height: 16px; }
 .rd .chg-l .ic { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
 .vc-item.is-off { opacity: .5; cursor: default; }
-.rd-unsure { margin: 0; padding-left: 20px; color: var(--ink-2); }
+.rd-unsure { margin: 0; padding: 0; list-style: none; color: var(--ink-2); }
+.rd-unsure li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 4px 0; overflow-wrap: anywhere; }
+.rd-unsure li + li { border-top: 1px solid var(--line); }
+.rd-unsure li > span { flex: 1; min-width: 0; }
+.rd-unsure li > .btn { flex: none; }
+.rd-unsure li.rd-unsure-add { display: block; padding: 0; }
 .rd-code { margin-top: -6px; color: var(--ink-3); font-size: 13px; overflow-wrap: anywhere; }
 label.btn { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
 
@@ -844,3 +849,14 @@ label.btn { cursor: pointer; -webkit-tap-highlight-color: transparent; user-sele
 @media print { .quick-look { display: none; } }
 .rd-check { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 700; }
 .rd-check .ic { width: 14px; height: 14px; }
+.rd-row { display: flex; align-items: center; gap: 4px; }
+.rd-row > .vc-item { flex: 1; min-width: 0; }
+.rd-row + .rd-row { border-top: 1px solid var(--line); }
+.rd-fix { flex: none; width: 44px; height: 44px; margin-right: -8px; color: var(--ink-2); }
+.rd-fix .ic { width: 19px; height: 19px; }
+.rd-edit { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px; border: 1.5px solid var(--accent); border-radius: 12px; background: var(--surface); }
+.rd-edit .chg-l { font-weight: 600; }
+.rd-edit .chg-l + .input, .rd-edit .chg-l + .rd-sel { margin-bottom: 4px; }
+.rd-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.rd-addline { align-self: flex-start; margin: -4px 0 0 -10px; }
+.rd-group > .rd-addform { margin: 0; }

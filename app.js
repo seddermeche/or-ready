@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.28.0';
+const APP_VERSION = '1.29.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -149,6 +149,7 @@ const ICONS = {
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/>',
   user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   offline: '<path d="M3 3l18 18"/><path d="M8.6 15.6a5 5 0 0 1 6.8 0M5.2 12.2a10 10 0 0 1 4.3-2.4M14.6 9.9a10 10 0 0 1 4.2 2.3M2 8.8a15 15 0 0 1 4.6-2.9M10.2 5.1A15 15 0 0 1 22 8.8"/><path d="M12 19.5h.01"/>',
 };
 function icon(name) {
@@ -1619,6 +1620,10 @@ function openNotesSheet() {
   let stop = '';          // 'patient', 'unreadable' or 'nothing'
   let groups = [], unsure = [], pages = [];   // pages: [{ file, url }], the photos waiting to be read
   const off = new Set();  // rows the nurse unticked
+  let fixing = null;      // the line being fixed by hand: { k: its key, value: what's typed so far }
+  let adding = null;      // the line being added by hand: { text, g: group index, from: index in unsure or -1, where: field }
+  let byHand = false;     // she's typing her notes in herself, after a photo couldn't be read
+  let commitOpen = null;  // keeps what's typed in an open fix or add box; false if it doesn't fit
   const keyOf = c => c.doc + '|' + c.field + '|' + c.op + '|' + norm(c.value);
   const picker = hushInput(h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', id: 'read-file' }));
   picker.addEventListener('change', () => {
@@ -1666,6 +1671,7 @@ function openNotesSheet() {
     : sOk(g) && g.hasCard && g.sel.p === 'new' && !g.pname.trim() ? 'Type the name of the card.' : '';
 
   function paint() {
+    commitOpen = null;
     const saveBtn = $('#sheet-save');   // kept in place so the title stays centered
     if (saveBtn) { saveBtn.style.visibility = phase === 'review' ? '' : 'hidden'; saveBtn.disabled = phase !== 'review'; }
     if (phase === 'consent') put(body, consentPart(
@@ -1708,22 +1714,28 @@ function openNotesSheet() {
         : callout('info', 'No surgeon details found.', 'Nothing in these notes looked like gloves, sutures, setup or other card details.'),
       unsure.length ? unsurePart() : null,
       photoBtn('btn btn-pink btn-block rd-go', 'Try another photo'),
+      h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'rd-type', onclick: typeItIn }, icon('pen'), 'Type it in yourself'),
       picker);
     else put(body,
-      h('p', { class: 'form-for' }, 'Here’s what I read. Check where each part goes, untick anything I got wrong, then tap Save.'),
+      h('p', { class: 'form-for' }, byHand ? 'Pick the surgeon, type each line from your notes, then tap Save.'
+        : 'Here’s what I read. Check where each part goes, fix or untick anything I got wrong, then tap Save.'),
       cut ? callout('warn', 'That was a lot at once.', 'Some of your notes may be missing below. Read fewer pages at a time to get the rest.') : null,
-      hardToRead() ? callout('warn', plural(hardToRead(), 'item') + ' hard to read.', 'They’re marked below. Check them against your notes and untick any that are wrong.') : null,
+      hardToRead() ? callout('warn', plural(hardToRead(), 'item') + ' hard to read.', 'They’re marked below. Check them against your notes. Tap the pencil to fix one, or untick it.') : null,
       groups.map(groupPart),
       unsure.length ? unsurePart() : null,
-      photoBtn('btn btn-quiet btn-block', 'Read a different photo instead'),
+      photoBtn('btn btn-quiet btn-block', byHand ? 'Read a photo instead' : 'Read a different photo instead'),
       picker);
   }
   function hardToRead() { return groups.reduce((n, g) => n + rowsOf(g).filter(c => c.check).length, 0); }
   function unsurePart() {
+    const canAdd = phase === 'review' && groups.length > 0;
     return h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Couldn’t place these'),
-      h('ul', { class: 'rd-unsure' }, unsure.map(u => h('li', null, u))),
-      h('p', { class: 'hint' }, 'Add them to a card yourself if they matter.'));
+      h('ul', { class: 'rd-unsure' }, unsure.map((u, i) => adding && adding.from === i ? h('li', { class: 'rd-unsure-add' }, addForm(adding))
+        : h('li', null, h('span', null, u),
+          canAdd ? h('button', { class: 'btn btn-sm btn-quiet', type: 'button', 'aria-label': 'Add “' + u + '” to a card', onclick: () => startAdding({ text: u, g: 0, from: i }) }, icon('plus'), 'Add') : null))),
+      h('p', { class: 'hint' }, canAdd ? 'Tap Add to put one on a card. You can fix the words first.'
+        : phase === 'stop' ? 'To keep these, tap Type it in yourself.' : 'Add them to a card yourself if they matter.'));
   }
   function prepGroup(g, i) {
     const sid = g.sid && state.surgeons.has(g.sid) ? g.sid : R.matchSurgeon(g.sname, allSurgeons());
@@ -1817,10 +1829,13 @@ function openNotesSheet() {
         card && sOk(g) && g.sel.p === 'new' ? nameBox(g, 'pname', 'Card name', 'Procedure, e.g. Lap chole', refresh) : null),
       needEl,
       g.rows.length ? h('div', { class: 'list vc-items' }, g.rows.map((c, i) => rowOf(g, c, i)))
-        : h('p', { class: 'muted' }, 'All of this is already on the card.'));
+        : g.raw.length ? h('p', { class: 'muted' }, 'All of this is already on the card.') : null,
+      adding && adding.from < 0 && groups[adding.g] === g ? addForm(adding)
+        : h('button', { class: 'btn btn-sm btn-ghost rd-addline', type: 'button', onclick: () => startAdding({ text: '', g: groups.indexOf(g), from: -1 }) }, icon('plus'), byHand ? 'Add a line' : 'Add a line it missed'));
   }
   function rowOf(g, c, i) {
     const k = g.id + '|' + keyOf(c);
+    if (fixing && fixing.k === k) return fixForm(g, c);
     const ok = usable(g, c);
     const id = 'rd-' + g.id + '-' + i;
     const box = h('input', { type: 'checkbox', id, class: 'sr-only', checked: ok && !off.has(k), disabled: !ok });
@@ -1829,11 +1844,140 @@ function openNotesSheet() {
     const what = c.op === 'add' ? h('span', { class: 'chg-add' }, '+ ' + v)
       : c.op === 'remove' ? h('span', { class: 'chg-del' }, '− ' + v)
       : [c.from ? [h('s', { class: 'chg-from' }, fmtField(c.doc, c.field, c.from)), h('span', { class: 'chg-arrow', 'aria-hidden': 'true' }, ' → ')] : null, h('b', null, v)];
-    return h('label', { class: 'vc-item' + (ok ? '' : ' is-off'), for: id }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
-      h('span', { class: 'vc-txt' },
-        h('span', { class: 'chg-l' }, c.field === 'tips' ? icon('lock') : null, (READ_LABELS[c.field] || c.label) + (g.hasCard ? ' · ' + (c.doc === 'surgeons' ? 'Surgeon' : 'Card') : '')),
-        h('span', { class: 'vc-v' }, what),
-        c.check ? h('span', { class: 'rd-check' }, icon('alert'), 'Hard to read. Check it.') : null));
+    const name = READ_LABELS[c.field] || c.label;
+    return h('div', { class: 'rd-row' },
+      h('label', { class: 'vc-item' + (ok ? '' : ' is-off'), for: id }, box, h('span', { class: 'box', 'aria-hidden': 'true' }, icon('check')),
+        h('span', { class: 'vc-txt' },
+          h('span', { class: 'chg-l' }, c.field === 'tips' ? icon('lock') : null, name + (g.hasCard ? ' · ' + (c.doc === 'surgeons' ? 'Surgeon' : 'Card') : '')),
+          h('span', { class: 'vc-v' }, what),
+          c.check ? h('span', { class: 'rd-check' }, icon('alert'), 'Hard to read. Check it.') : null)),
+      h('button', { class: 'icon-btn rd-fix', type: 'button', 'aria-label': 'Fix ' + name + ': ' + v, onclick: () => {
+        if (commitOpen && !commitOpen()) return;
+        fixing = { k, value: c.value }; adding = null; paint(); focusIn('#rd-fix-in');
+      } }, icon('pen')));
+  }
+  // Where a line can go, in the words on the card.
+  const spotName = f => READ_LABELS[f] || V.labelOf(R.SPOTS[f].doc, f);
+  const focusIn = sel => {
+    const el = $(sel);
+    if (!el) return;
+    el.focus();
+    if (typeof el.setSelectionRange === 'function' && el.value) { try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* not a text box */ } }
+  };
+  // Escape closes the box she's typing in, not the whole sheet.
+  const escCloses = (el, close) => el.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+  // The box for a value: a list for glove sizes and set choices, otherwise text.
+  function valueBox(field, value, id) {
+    const spot = R.SPOTS[field];
+    if (spot.kind === 'glove' || spot.kind === 'one') {
+      const opts = spot.kind === 'glove' ? GLOVES : spot.opts;
+      return h('select', { class: 'ph-sel rd-sel is-set', id }, opts.map(v => h('option', { value: v, selected: v === value ? true : null }, fmtField(spot.doc, field, v))));
+    }
+    const long = spot.kind === 'note';
+    const el = h(long ? 'textarea' : 'input', { class: 'input rd-in', id, type: long ? null : 'text', rows: long ? 3 : null,
+      autocomplete: 'off', autocapitalize: 'sentences', maxlength: long ? 400 : 160, enterkeyhint: 'done' });
+    el.value = value || '';
+    return el;
+  }
+  const typedProblem = (got, field) => got.patient ? 'No patient details on the cards.' : 'That doesn’t fit ' + spotName(field) + '. Check it, or put it somewhere else.';
+  const shown = (g, c) => (g.rows || []).some(r => keyOf(r) === keyOf(c));
+  // Fixing a line by hand: what she types replaces what was read.
+  function fixForm(g, c) {
+    const me = fixing;
+    const box = valueBox(c.field, me.value, 'rd-fix-in');
+    const keep = () => { me.value = box.value; };
+    box.addEventListener('input', keep);
+    box.addEventListener('change', keep);
+    const err = h('p', { class: 'err', role: 'alert', hidden: true });
+    const done = () => {
+      const got = R.fitTyped(c.field, c.op, box.value);
+      if (!got.change) { err.textContent = typedProblem(got, c.field); err.hidden = false; box.focus(); return false; }
+      const was = keyOf(c);
+      let hit = false;   // the same line may have been read twice: it's fixed once and the copy goes
+      g.raw = g.raw.flatMap(r => keyOf(r) !== was ? [r] : hit ? [] : (hit = true, [got.change]));
+      if (!hit) g.raw.push(got.change);
+      off.delete(g.id + '|' + was);
+      off.delete(g.id + '|' + keyOf(got.change));
+      fixing = null;
+      paint();
+      if (!shown(g, got.change)) toast('That’s already on the card.');
+      return true;
+    };
+    const cancel = () => { fixing = null; paint(); };
+    commitOpen = () => (me.value === c.value ? (cancel(), true) : done());
+    box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); done(); } });
+    escCloses(box, cancel);
+    return h('div', { class: 'rd-edit' },
+      h('label', { class: 'chg-l', for: 'rd-fix-in' }, spotName(c.field) + (g.hasCard ? ' · ' + (c.doc === 'surgeons' ? 'Surgeon' : 'Card') : '')),
+      box, err,
+      h('div', { class: 'rd-edit-actions' },
+        h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: cancel }, 'Cancel'),
+        h('button', { class: 'btn btn-sm btn-primary', type: 'button', id: 'rd-fix-done', onclick: done }, icon('check'), 'Done')));
+  }
+  // Adding a line by hand: something it couldn't place, something it missed, or her notes typed in.
+  const ADD_SPOTS = [['On the card', ['sutures', 'instruments', 'trays', 'hold', 'meds', 'machines', 'positioning', 'prep', 'dressings', 'esu', 'notes']],
+    ['About the surgeon', ['gloveSize', 'gloveNotes', 'gown', 'roomTemp', 'music', 'tips']]];
+  const defaultWhere = g => g && (g.hasCard || !g.raw.length) ? 'notes' : 'tips';
+  const groupName = g => [g.sel.s && g.sel.s !== 'new' && g.sel.s !== 'skip' ? (state.surgeons.get(g.sel.s) || {}).name : g.sname,
+    g.hasCard ? (g.sel.p && g.sel.p !== 'new' && g.sel.p !== 'skip' ? (state.procedures.get(g.sel.p) || {}).name : g.pname) : ''].filter(Boolean).join(' · ') || 'Notes ' + (groups.indexOf(g) + 1);
+  function addForm(a) {
+    const more = a.from < 0;   // "Add a line": the box stays open for the next line
+    const text = h('input', { class: 'input rd-in', type: 'text', id: 'rd-add-in', placeholder: 'e.g. 3-0 Vicryl SH', autocomplete: 'off', autocapitalize: 'sentences', maxlength: 400, enterkeyhint: more ? 'next' : 'done' });
+    text.value = a.text;
+    text.addEventListener('input', () => { a.text = text.value; });
+    const where = h('select', { class: 'ph-sel rd-sel is-set', id: 'rd-add-where' },
+      ADD_SPOTS.map(([part, fs]) => h('optgroup', { label: part }, fs.map(f => h('option', { value: f, selected: f === a.where ? true : null }, spotName(f))))));
+    where.addEventListener('change', () => { a.where = where.value; });
+    // Which surgeon and card, when the photos had more than one (a line it missed is added where she tapped).
+    const toGroup = !more && groups.length > 1 ? h('select', { class: 'ph-sel rd-sel is-set', id: 'rd-add-group' },
+      groups.map((g, i) => h('option', { value: String(i), selected: i === a.g ? true : null }, groupName(g)))) : null;
+    if (toGroup) toGroup.addEventListener('change', () => { a.g = Number(toGroup.value); });
+    const err = h('p', { class: 'err', role: 'alert', hidden: true });
+    const add = next => {
+      if (!String(text.value).trim()) { err.textContent = 'Type what it says first.'; err.hidden = false; text.focus(); return false; }
+      const g = groups[a.g] || groups[0];
+      const field = where.value, kind = R.SPOTS[field].kind;
+      const got = R.fitTyped(field, kind === 'glove' || kind === 'one' ? 'set' : 'add', text.value);
+      if (!got.change) { err.textContent = typedProblem(got, field); err.hidden = false; text.focus(); return false; }
+      g.raw.push(got.change);
+      off.delete(g.id + '|' + keyOf(got.change));
+      if (got.change.doc === 'procedures' && !g.hasCard) { g.hasCard = true; pickSurgeon(g, g.sel.s); }
+      if (a.from >= 0) unsure.splice(a.from, 1);
+      adding = next ? { text: '', g: a.g, from: -1, where: kind === 'glove' || kind === 'one' ? defaultWhere(g) : field } : null;   // one glove size is enough
+      if (ctl) ctl.markDirty();
+      paint();
+      if (!shown(g, got.change)) toast('That’s already on the card.');
+      if (adding) focusIn('#rd-add-in');
+      return true;
+    };
+    const close = () => { adding = null; paint(); };
+    commitOpen = () => (String(text.value).trim() ? add(false) : true);
+    text.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(more); } });
+    escCloses(text, close);
+    return h('div', { class: 'rd-edit rd-addform' },
+      h('label', { class: 'chg-l', for: 'rd-add-in' }, 'What it says'), text,
+      h('label', { class: 'chg-l', for: 'rd-add-where' }, 'Put it in'), where,
+      toGroup ? [h('label', { class: 'chg-l', for: 'rd-add-group' }, 'For'), toGroup] : null,
+      err,
+      h('div', { class: 'rd-edit-actions' },
+        more ? h('button', { class: 'btn btn-sm btn-ghost', type: 'button', id: 'rd-add-close', onclick: () => { if (String(text.value).trim()) add(false); else close(); } }, 'Done')
+          : h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: close }, 'Cancel'),
+        h('button', { class: 'btn btn-sm btn-primary', type: 'button', id: 'rd-add-done', onclick: () => add(more) }, icon('plus'), more ? 'Add' : 'Add it')));
+  }
+  function startAdding(a) {
+    if (commitOpen && !commitOpen()) return;
+    adding = Object.assign({ where: defaultWhere(groups[a.g]) }, a);
+    fixing = null;
+    paint();
+    focusIn('#rd-add-in');
+  }
+  // When a photo can't be read, she types her notes in herself, one line at a time.
+  function typeItIn() {
+    groups = [{ id: 'g0', sname: '', pname: '', raw: [], hasCard: false, rows: [], sel: { s: '', p: '' } }];
+    byHand = true; cut = false; note = ''; code = '';
+    off.clear(); fixing = null;
+    phase = 'review';
+    startAdding({ text: '', g: 0, from: -1 });
   }
 
   // Reads the pages waiting in pages. They stay if it doesn't work, so Read can just be tapped again.
@@ -1854,6 +1998,7 @@ function openNotesSheet() {
       const answer = await R.read({ key: state.readKey, images, cards: list.text, signal: ctrl.signal });
       const got = R.parseReply(answer, list, { surgeons: state.surgeons, procedures: state.procedures });
       off.clear();
+      fixing = null; adding = null; byHand = false;
       unsure = got.unsure;
       if (got.patient) { phase = 'stop'; stop = 'patient'; groups = []; unsure = []; }
       else if (!got.groups.length) { phase = 'stop'; stop = got.unreadable ? 'unreadable' : 'nothing'; groups = []; }
@@ -1880,6 +2025,7 @@ function openNotesSheet() {
 
   async function save() {
     if (phase !== 'review') return;
+    if (commitOpen && !commitOpen()) return;   // what's still typed in a fix or add box goes in too
     const plan = [];
     for (const g of groups) {
       const picked = (g.rows || []).filter(c => usable(g, c) && !off.has(g.id + '|' + keyOf(c)));
