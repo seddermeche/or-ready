@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.29.2';
+const APP_VERSION = '1.29.3';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -4529,7 +4529,7 @@ function openMenu() {
   }
   const pick = fn => () => { closeMenu(); fn(); };
   const item = (ic, label, sub, fn, extra) => h('button', { class: 'menu-item', type: 'button', onclick: pick(fn) },
-    h('span', { class: 'menu-ic', 'aria-hidden': 'true' }, icon(ic)),
+    h('span', { class: 'menu-ic' + (ic === 'hospitalSign' ? ' menu-ic-red' : ''), 'aria-hidden': 'true' }, icon(ic)),
     h('span', { class: 'menu-txt' }, h('span', { class: 'menu-l' }, label), sub ? h('span', { class: 'menu-s' }, sub) : null),
     extra || null,
     icon('chev'));

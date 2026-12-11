@@ -58,6 +58,8 @@
   --stop: #A8261D;
   --stop-ink: #FFFFFF;
   --stop-soft: #FAE0DC;
+  --hosp-red: #D62828;      /* the hospital sign in the menu */
+  --hosp-red-soft: #FCE3E1;
   --scrim: rgba(8, 14, 30, .5);
   --photo-bg: rgba(5, 8, 16, .95);
   --photo-ink: #F1F4F9;
@@ -88,6 +90,7 @@
     --wrap: #8FB0E6; --wrap-ink: #0A1A2C; --wrap-soft: #172A44;
     --ok: #5ACF8C; --ok-soft: #10301E; --warn: #F0B24E; --warn-soft: #36280C;
     --stop: #FF8B81; --stop-ink: #2A0806; --stop-soft: #3A1411;
+    --hosp-red: #FF6B61; --hosp-red-soft: #3D1513;
     --scrim: rgba(0, 0, 0, .6);
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .35);
     --fab-shadow: 0 8px 22px rgba(0, 0, 0, .5);
@@ -588,6 +591,7 @@ textarea.input { resize: vertical; min-height: 84px; }
 .menu-item > .ic { width: 20px; height: 20px; color: var(--ink-3); }
 .menu-ic { flex: none; display: grid; place-items: center; width: 58px; height: 58px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); }
 .menu-ic .ic { width: 34px; height: 34px; stroke-width: 2.6; }
+.menu-ic-red { background: var(--hosp-red-soft); color: var(--hosp-red); }
 .menu-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .menu-l { font-family: var(--font-display); font-weight: 700; font-stretch: 104%; font-size: 16.5px; line-height: 1.2; overflow-wrap: anywhere; }
 .menu-s { color: var(--ink-2); font-size: 14px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
