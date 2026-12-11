@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.29.0';
+const APP_VERSION = '1.29.1';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -148,6 +148,8 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/>',
   user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+  surgeon: '<path d="M6.8 8.2C6.8 5 9.1 2.8 12 2.8s5.2 2.2 5.2 5.4Z"/><path d="M7.6 8.2v1a4.4 4.4 0 0 0 8.8 0v-1"/><path d="M9 10.6h6"/><path d="M4 21.5c0-3.9 3.6-6.7 8-6.7s8 2.8 8 6.7"/><path d="M9.8 15.2 12 18l2.2-2.8"/><path d="M12 5v1.8M11.1 5.9h1.8"/>',
+  hospitalSign: '<path d="M3 21h18"/><path d="M5 21V7h14v14"/><path d="M9 21v-4h6v4"/><path d="M12 9.5v5M9.5 12h5"/><path d="M9 7V3.5h6V7"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   offline: '<path d="M3 3l18 18"/><path d="M8.6 15.6a5 5 0 0 1 6.8 0M5.2 12.2a10 10 0 0 1 4.3-2.4M14.6 9.9a10 10 0 0 1 4.2 2.3M2 8.8a15 15 0 0 1 4.6-2.9M10.2 5.1A15 15 0 0 1 22 8.8"/><path d="M12 19.5h.01"/>',
@@ -4539,9 +4541,9 @@ function openMenu() {
     h('nav', { class: 'menu-body', 'aria-label': 'Mise OR' },
       h('div', { class: 'menu-group' },
         item('calendar', 'My cases', [today ? 'Today ' + today : '', tomorrow ? 'Tomorrow ' + tomorrow : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
-        item('plus', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
+        item('surgeon', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),
         item('camera', 'Read my notes', 'Snap your notes onto the right cards', () => openNotesSheet()),
-        item('layers', 'Hospital surgeon lists', 'Surgeons and notes for each hospital', () => openSurgeonList()),
+        item('hospitalSign', 'Hospital surgeon lists', 'Surgeons and notes for each hospital', () => openSurgeonList()),
         item('qr', 'Add from a link', 'Anything a nurse sent you', () => openPasteSheet()),
         item('scissors', 'Instrument pictures', 'What each instrument looks like', () => openArtGuide())),
       h('div', { class: 'menu-group' },
