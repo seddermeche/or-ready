@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.29.1';
+const APP_VERSION = '1.29.2';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -148,7 +148,7 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/>',
   user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
-  surgeon: '<path d="M6.8 8.2C6.8 5 9.1 2.8 12 2.8s5.2 2.2 5.2 5.4Z"/><path d="M7.6 8.2v1a4.4 4.4 0 0 0 8.8 0v-1"/><path d="M9 10.6h6"/><path d="M4 21.5c0-3.9 3.6-6.7 8-6.7s8 2.8 8 6.7"/><path d="M9.8 15.2 12 18l2.2-2.8"/><path d="M12 5v1.8M11.1 5.9h1.8"/>',
+  surgeon: '<path d="M6.3 8C6.3 4.9 8.8 2.5 12 2.5s5.7 2.4 5.7 5.5Z" fill="currentColor"/><path d="M7.2 8v1.6a4.8 4.8 0 0 0 9.6 0V8"/><path d="M9.6 11.6h4.8"/><path d="M3.5 22c0-3.6 3.8-6.3 8.5-6.3s8.5 2.7 8.5 6.3"/><path d="M10 15.9l2 2.4 2-2.4"/><path d="M12 4.3v2.4M10.8 5.5h2.4" stroke-width="1.6" style="stroke:var(--accent-soft)"/>',
   hospitalSign: '<path d="M3 21h18"/><path d="M5 21V7h14v14"/><path d="M9 21v-4h6v4"/><path d="M12 9.5v5M9.5 12h5"/><path d="M9 7V3.5h6V7"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
