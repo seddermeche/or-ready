@@ -1,4 +1,4 @@
-// Mise OR: surgeon preference cards for OR nurses and surgical techs.
+// OR Mate: surgeon preference cards for OR nurses and surgical techs.
 // Plain JavaScript, no build step. Cards are saved on the phone (see db.js);
 // the built-in lists and standard cards live in catalog.js.
 
@@ -13,7 +13,7 @@ import * as R from './reader.js';
 import * as SH from './share.js';
 import * as ART from './art.js';
 
-const APP_VERSION = '1.29.3';
+const APP_VERSION = '1.30.0';
 
 /* ---------- Card vocabulary ---------- */
 const GLOVES = ['5.5', '6', '6.5', '7', '7.5', '8', '8.5', '9'];
@@ -519,10 +519,10 @@ function banner(tone, title, text, actions) {
 function banners() {
   const out = [];
   if (state.updateReady) {
-    out.push(banner('update', 'A new version of Mise OR is ready', null,
+    out.push(banner('update', 'A new version of OR Mate is ready', null,
       h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: applyUpdate }, 'Update')));
   }
-  if (state.storage === 'memory') out.push(banner('warn', 'This browser can’t save cards', 'Open Mise OR in Safari or Chrome, not in a private window, so your cards are kept.'));
+  if (state.storage === 'memory') out.push(banner('warn', 'This browser can’t save cards', 'Open OR Mate in Safari or Chrome, not in a private window, so your cards are kept.'));
   return out;
 }
 function part(title, ...kids) { return h('div', { class: 'part' }, h('h2', { class: 'sec-h' }, title), ...kids); }
@@ -587,7 +587,7 @@ function barHome() {
     h('div', { class: 'brand-row' },
       h('div', { class: 'brand-left' },
         h('button', { class: 'icon-btn menu-btn', id: 'menu-btn', type: 'button', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', onclick: openMenu }, icon('menu')),
-        h('div', { class: 'brand', role: 'heading', 'aria-level': '1' }, h('span', null, 'Mise'), h('span', { class: 'brand-or' }, 'OR'))),
+        h('div', { class: 'brand', role: 'heading', 'aria-level': '1' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Mate'))),
       h('div', { class: 'brand-side' },
         h('span', { class: 'count', id: 'count' }),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings and backup', onclick: openSettings }, icon('gear')))),
@@ -772,14 +772,14 @@ function installBanner() {
   const dismiss = h('button', { class: 'icon-btn icon-btn-sm', type: 'button', 'aria-label': 'Hide this tip', onclick: () => { state.installDismissed = true; store.setMeta('installDismissed', true); paintHome(); } }, icon('x'));
   if (installPrompt) {
     return h('div', { class: 'banner banner-install' }, icon('download'),
-      h('div', { class: 'banner-txt' }, h('b', null, 'Install Mise OR on this phone'), h('p', null, 'It gets its own icon and opens full screen, even without signal.')),
+      h('div', { class: 'banner-txt' }, h('b', null, 'Install OR Mate on this phone'), h('p', null, 'It gets its own icon and opens full screen, even without signal.')),
       h('div', { class: 'banner-actions' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: runInstall }, 'Install'), dismiss));
   }
   const text = isIOS()
     ? 'In Safari, tap Share (it may be under •••), then Add to Home Screen. It gets its own icon and works without signal.'
     : 'Use your browser’s menu to install it or add it to your home screen. It gets its own icon and works without signal.';
   return h('div', { class: 'banner banner-install' }, icon('download'),
-    h('div', { class: 'banner-txt' }, h('b', null, 'Put Mise OR on your home screen'), h('p', null, text)),
+    h('div', { class: 'banner-txt' }, h('b', null, 'Put OR Mate on your home screen'), h('p', null, text)),
     dismiss);
 }
 async function runInstall() {
@@ -1537,7 +1537,7 @@ function consentPart(onAllow, onLater) {
       h('ul', { class: 'rd-consent' },
         h('li', null, h('b', null, 'What’s sent: '), 'the photo you take, and the names of your surgeons and cards, so each note lands on the right card.'),
         h('li', null, h('b', null, 'When: '), 'only when you take or pick a photo here. Nothing else on your phone is sent.'),
-        h('li', null, h('b', null, 'After: '), 'Mise OR doesn’t keep the photo. Anthropic handles it under ', h('a', { href: 'https://www.anthropic.com/legal/privacy', target: '_blank', rel: 'noopener' }, 'its privacy policy'), '.'),
+        h('li', null, h('b', null, 'After: '), 'OR Mate doesn’t keep the photo. Anthropic handles it under ', h('a', { href: 'https://www.anthropic.com/legal/privacy', target: '_blank', rel: 'noopener' }, 'its privacy policy'), '.'),
         h('li', null, h('b', null, 'Never: '), 'patient names, stickers or paperwork in the photo.')),
       h('button', { class: 'btn btn-pink btn-block', type: 'button', id: 'rd-allow', onclick: onAllow }, icon('check'), 'Allow and continue'),
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', id: 'rd-later', onclick: onLater }, 'Not now'),
@@ -2159,7 +2159,7 @@ async function openShareSheet(pid) {
   sendBtn.disabled = false;
   copyBtn.disabled = false;
   sendBtn.addEventListener('click', async () => {
-    const data = { title: 'Mise OR: ' + p.name, text: [s.name, p.name].filter(Boolean).join(' · ') + '. Tap to add this card to Mise OR.', url: link };
+    const data = { title: 'OR Mate: ' + p.name, text: [s.name, p.name].filter(Boolean).join(' · ') + '. Tap to add this card to OR Mate.', url: link };
     if (navigator.share) {
       try { await navigator.share(data); return; }
       catch (e) { if (e && e.name === 'AbortError') return; }
@@ -2231,8 +2231,8 @@ async function openShared(code) {
 function homeScreenCallout(link) {
   if (!isIOS() || isStandalone()) return null;
   return h('div', { class: 'callout callout-info' }, icon('info'), h('div', { class: 'check-txt' },
-    h('p', null, h('strong', null, 'Use Mise OR from your home screen? '), 'It keeps its own cards. Tap Copy, open Mise OR from your home screen, then Menu → Add from a link.'),
-    h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => copyText(link, 'Copied. Now open Mise OR from your home screen.') }, icon('copy'), 'Copy')));
+    h('p', null, h('strong', null, 'Use OR Mate from your home screen? '), 'It keeps its own cards. Tap Copy, open OR Mate from your home screen, then Menu → Add from a link.'),
+    h('button', { class: 'btn btn-sm btn-quiet', type: 'button', onclick: () => copyText(link, 'Copied. Now open OR Mate from your home screen.') }, icon('copy'), 'Copy')));
 }
 function openImportSheet(card, code) {
   const s = card.s, p = card.p;
@@ -2264,7 +2264,7 @@ function openPasteSheet() {
   let ctl = null;
   const use = text => {
     const code = SH.codeFrom(text);
-    if (!code) { toast('That doesn’t look like a Mise OR link.', true); return; }
+    if (!code) { toast('That doesn’t look like an OR Mate link.', true); return; }
     ctl.close(false);
     openShared(code);
   };
@@ -2513,7 +2513,7 @@ function openSendSheet(day) {
     link = shareBase() + '#l/' + code;
     text = ['Cases for ' + shortDay(day) + (roomLabel ? ' · ' + roomLabel : '') + ':',
       ...items.map((it, i) => (i + 1) + '. ' + [fmtTime(it.time), it.room, it.p.name, it.s.name].filter(Boolean).join(' · ')),
-      'Tap the link to get them in Mise OR with the cards:'].join('\n');
+      'Tap the link to get them in OR Mate with the cards:'].join('\n');
     sendBtn.disabled = copyBtn.disabled = false;
     // A long day makes a QR code too dense to scan from a screen: then the link alone does it.
     if (code.length > 2000) return;
@@ -2527,7 +2527,7 @@ function openSendSheet(day) {
   }
   sendBtn.addEventListener('click', async () => {
     if (navigator.share) {
-      try { await navigator.share({ title: 'Mise OR · ' + shortDay(day), text, url: link }); return; }
+      try { await navigator.share({ title: 'OR Mate · ' + shortDay(day), text, url: link }); return; }
       catch (e) { if (e && e.name === 'AbortError') return; }
     }
     copyText(text + '\n' + link, 'Copied. Paste it in a text or email.');
@@ -3718,9 +3718,9 @@ async function sendNotes(hid) {
   try { code = await SH.encodeNotes(n, state.me); }
   catch (e) { toast('Couldn’t make a link on this phone.', true); return; }
   const link = shareBase() + '#n/' + code;
-  const text = 'Notes for ' + (n.name || 'the hospital') + ': phone numbers, where things are and what’s good to know. Tap to add them to Mise OR:';
+  const text = 'Notes for ' + (n.name || 'the hospital') + ': phone numbers, where things are and what’s good to know. Tap to add them to OR Mate:';
   if (navigator.share) {
-    try { await navigator.share({ title: 'Mise OR · ' + (n.name || 'Hospital notes'), text, url: link }); return; }
+    try { await navigator.share({ title: 'OR Mate · ' + (n.name || 'Hospital notes'), text, url: link }); return; }
     catch (e) { if (e && e.name === 'AbortError') return; }
   }
   copyText(text + '\n' + link, 'Copied. Paste it in a text or email.');
@@ -4359,7 +4359,7 @@ function openPrintSheet(pid) {
         ? 'Tap Print, then tap Print again in the menu that opens. You can also save the PDF to Files or send it by email.'
         : 'Prints on regular letter-size paper. Save as PDF makes a file you can email, text or print later.'),
       h('p', { class: 'print-private' }, icon('lock'), 'Left off the printout: temper face, private tips, small talk (hobbies, food, pets), case check-ins and time-out rating.'),
-      h('p', { class: 'print-private' }, icon('qr'), 'The QR code at the end lets another nurse scan the paper card into her own Mise OR. Your name isn’t in it.'),
+      h('p', { class: 'print-private' }, icon('qr'), 'The QR code at the end lets another nurse scan the paper card into her own OR Mate. Your name isn’t in it.'),
       h('div', { class: 'print-actions' }, printBtn, pdfBtn),
       again, status),
     h('section', { class: 'group' },
@@ -4396,7 +4396,7 @@ function openSettings(focusKey) {
     isIOS()
       ? h('ol', { class: 'steps' }, h('li', null, 'Open this page in Safari.'), h('li', null, 'Tap Share. It may be under •••.'), h('li', null, 'Tap Add to Home Screen, then Add.'))
       : installPrompt
-        ? h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: runInstall }, icon('download'), 'Install Mise OR')
+        ? h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: runInstall }, icon('download'), 'Install OR Mate')
         : h('p', { class: 'hint' }, 'Open your browser’s menu and choose Install app or Add to Home Screen.'));
   const body = h('div', { class: 'form' },
     installPart,
@@ -4414,14 +4414,14 @@ function openSettings(focusKey) {
     notesSettings(),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Privacy'),
-      h('p', null, 'Mise OR never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips, small talk (hobbies, food, pets) and case check-ins stay on this phone.'),
+      h('p', null, 'OR Mate never asks for patient information. Keep patient names, details and faces out of cards and photos. Temper faces, private tips, small talk (hobbies, food, pets) and case check-ins stay on this phone.'),
       h('a', { class: 'btn btn-quiet btn-block', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, icon('lock'), 'Read the privacy policy')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'Works without signal'),
-      h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so Mise OR works in the OR even with no signal. Changes you make offline are saved right away.')),
+      h('p', null, 'Cards, photos and the hospital surgeon lists you’ve opened are saved on this phone, so OR Mate works in the OR even with no signal. Changes you make offline are saved right away.')),
     h('section', { class: 'group' },
       h('h3', { class: 'group-h' }, 'About'),
-      h('p', null, 'Mise OR ' + APP_VERSION + '. Preference cards for OR nurses and surgical techs. Standard cards are starting points; always check them against your hospital’s own cards.'),
+      h('p', null, 'OR Mate ' + APP_VERSION + '. Preference cards for OR nurses and surgical techs. Standard cards are starting points; always check them against your hospital’s own cards.'),
       h('button', { class: 'btn btn-quiet btn-block', type: 'button', onclick: () => checkForUpdate() }, icon('refresh'), state.updateReady ? 'Update to the new version' : 'Check for a new version')));
   openSheet({ title: 'Settings', body, viewOnly: true, scrollTo: focusKey === 'me' ? 'set-me' : null });
   if (focusKey === 'me') requestAnimationFrame(() => { const el = $('#set-me-input'); if (el) el.focus({ preventScroll: true }); });
@@ -4446,7 +4446,7 @@ async function shareBackup(file, saveAgain, status) {
   if (!file) return;
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: 'Mise OR backup' });
+      await navigator.share({ files: [file], title: 'OR Mate backup' });
       await markBackedUp(status, saveAgain);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
@@ -4473,7 +4473,7 @@ async function markBackedUp(status, saveAgain) {
 async function prepareRestore(file, box) {
   let parsed;
   try { parsed = store.readBackup(JSON.parse(await file.text())); }
-  catch (e) { toast('That file isn’t a Mise OR backup.', true); return; }
+  catch (e) { toast('That file isn’t an OR Mate backup.', true); return; }
   put(box,
     h('p', null, 'Add ' + plural(parsed.surgeons.length, 'surgeon') + ' and ' + plural(parsed.procedures.length, 'card') + ' from this backup? Cards already on this phone stay. Matching cards are replaced with the backup’s version.'),
     h('div', { class: 'confirm-actions' },
@@ -4536,9 +4536,9 @@ function openMenu() {
   const today = casesOn(dayIso(0)).length, tomorrow = casesOn(dayIso(1)).length;
   const panel = h('div', { class: 'menu', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
     h('div', { class: 'menu-head' },
-      h('div', { class: 'brand' }, h('span', null, 'Mise'), h('span', { class: 'brand-or' }, 'OR')),
+      h('div', { class: 'brand' }, h('span', { class: 'brand-or' }, 'OR'), h('span', null, 'Mate')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close menu', onclick: () => closeMenu() }, icon('x'))),
-    h('nav', { class: 'menu-body', 'aria-label': 'Mise OR' },
+    h('nav', { class: 'menu-body', 'aria-label': 'OR Mate' },
       h('div', { class: 'menu-group' },
         item('calendar', 'My cases', [today ? 'Today ' + today : '', tomorrow ? 'Tomorrow ' + tomorrow : ''].filter(Boolean).join(' · ') || 'Line up tomorrow’s cases', () => go({ name: 'cases' })),
         item('surgeon', 'Add a surgeon', 'Then a card for each procedure', () => openSurgeonSheet(null)),

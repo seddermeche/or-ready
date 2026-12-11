@@ -1,4 +1,4 @@
-// Mise OR "Read my notes": a photo of a nurse's own notes goes to Claude (an AI from Anthropic),
+// OR Mate "Read my notes": a photo of a nurse's own notes goes to Claude (an AI from Anthropic),
 // which reads the handwriting and says which surgeon and which card each detail belongs on.
 // The app checks every answer, the nurse unticks anything wrong, and nothing is saved until she
 // taps Save. The photo is shrunk on the phone, sent once to be read, and never kept.

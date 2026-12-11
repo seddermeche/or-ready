@@ -1,4 +1,4 @@
-// Mise OR instrument pictures: simple line drawings so a new nurse knows what to pull.
+// OR Mate instrument pictures: simple line drawings so a new nurse knows what to pull.
 // Each drawing is made pointing up (tip at the top, handle at the bottom, about 56 units long)
 // and shown tilted 45°. They're drawings, not to scale, and hospital sets vary.
 

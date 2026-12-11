@@ -1,4 +1,4 @@
-// Mise OR catalog: built-in lists so nurses can tap instead of type.
+// OR Mate catalog: built-in lists so nurses can tap instead of type.
 // Every item carries tags for the kinds of surgery it belongs to, so a card
 // only suggests what fits it ("any" fits every case). Free text is always allowed.
 //

@@ -1,8 +1,8 @@
-// Mise OR printing: turns a procedure card into regular letter-size pages.
+// OR Mate printing: turns a procedure card into regular letter-size pages.
 // The same content goes to the browser's print and to a PDF (made with jsPDF),
 // so it also prints from the iPhone home-screen app through the share menu.
 // Private things (temper face, private tips, time-out rating) are never printed.
-// A QR code at the end lets another nurse scan the paper card into her own Mise OR.
+// A QR code at the end lets another nurse scan the paper card into her own OR Mate.
 
 import { lines } from './smart.js';
 
@@ -75,20 +75,20 @@ export function printModel(p, s, f) {
 }
 
 export function fileBase(m) {
-  return ['Mise OR', m.surgeon, m.procedure].filter(Boolean).join(' - ')
+  return ['OR Mate', m.surgeon, m.procedure].filter(Boolean).join(' - ')
     .replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 }
 export function pdfName(m) { return fileBase(m) + '.pdf'; }
 
-const FOOT = 'Made with Mise OR. Always check it against your hospital’s own card. Never add patient information.';
+const FOOT = 'Made with OR Mate. Always check it against your hospital’s own card. Never add patient information.';
 
 /* ---------- The QR code on the paper ---------- */
 // The app adds m.qr = { cells: ['0110…', …], kind: 'card' | 'app' } once the code is made.
-// 'card' opens this card in another nurse's Mise OR (the same link as Share card, without the
-// sender's name); 'app' just opens Mise OR, for a card too long for one code.
+// 'card' opens this card in another nurse's OR Mate (the same link as Share card, without the
+// sender's name); 'app' just opens OR Mate, for a card too long for one code.
 const QR_TEXT = {
-  card: ['Get this card on your phone', 'Point your phone camera at the code. It opens this card in Mise OR, free, with no sign-up.'],
-  app: ['Get Mise OR', 'Point your phone camera at the code to get Mise OR, free, with no sign-up. This card is too long for one code, so ask for the link to get the card itself.'],
+  card: ['Get this card on your phone', 'Point your phone camera at the code. It opens this card in OR Mate, free, with no sign-up.'],
+  app: ['Get OR Mate', 'Point your phone camera at the code to get OR Mate, free, with no sign-up. This card is too long for one code, so ask for the link to get the card itself.'],
 };
 const QR_SMALL = 'Only the clinical card is in the code: no temper face, private tips, photos or names.';
 // Width in points, with the white border: big enough for a phone camera to read off paper.
@@ -122,7 +122,7 @@ export function renderPrintDoc(m, h, photoImg) {
   return h('article', { class: 'pd' },
     h('header', { class: 'pd-head' },
       h('div', { class: 'pd-head-txt' },
-        h('p', { class: 'pd-brand' }, 'Mise OR · Preference card' + (m.sample ? ' · Sample' : '')),
+        h('p', { class: 'pd-brand' }, 'OR Mate · Preference card' + (m.sample ? ' · Sample' : '')),
         h('h1', { class: 'pd-title' }, m.procedure),
         m.subtitle ? h('p', { class: 'pd-sub' }, m.subtitle) : null,
         h('p', { class: 'pd-meta' }, [m.approach, 'Printed ' + fmtDate(m.printed)].filter(Boolean).join(' · '))),
@@ -179,7 +179,7 @@ export async function buildPdf(m, getPhoto) {
   const JsPDF = await loadJsPDF();
   const doc = new JsPDF({ unit: 'pt', format: 'letter', compress: true });
   doc.setLineHeightFactor(1.3);
-  doc.setProperties({ title: fileBase(m), subject: 'Surgeon preference card', creator: 'Mise OR' });
+  doc.setProperties({ title: fileBase(m), subject: 'Surgeon preference card', creator: 'OR Mate' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   const M = 42, CW = W - 2 * M, BOTTOM = H - M - 16;
   const lh = size => size * 1.3;
@@ -386,7 +386,7 @@ export async function buildPdf(m, getPhoto) {
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i);
     font('normal', 8, LIGHT);
-    const label = wrap(['Mise OR', m.surgeon, m.procedure].filter(Boolean).join(' · '), CW - 80);
+    const label = wrap(['OR Mate', m.surgeon, m.procedure].filter(Boolean).join(' · '), CW - 80);
     put(label.length > 1 ? label[0] + '...' : label[0], M, H - M + 2);
     put('Page ' + i + ' of ' + pages, W - M, H - M + 2, { align: 'right' });
   }
